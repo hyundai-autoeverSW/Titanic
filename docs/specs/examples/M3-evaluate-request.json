@@ -3,7 +3,7 @@
   "level": "MEDIUM",
   "base_s": 21600,
   "yard": {
-    "plan_ref": "production_plan.csv@PR3",
+    "plan_ref": "production_plan.csv",
     "next_seq": 1006,
     "slots": [
       {

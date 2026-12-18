@@ -2,7 +2,7 @@
   "_note": "예시. 칸 이름과 값은 확정이 아니다. slots와 vehicles는 일부만 적었다",
   "base_s": 21600,
   "yard": {
-    "plan_ref": "production_plan.csv@PR3",
+    "plan_ref": "production_plan.csv",
     "next_seq": 1006,
     "slots": [
       {

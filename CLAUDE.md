@@ -4,6 +4,12 @@
 
 > 이 파일은 초안이다. 2026-12-17 회의 기준이며 팀이 합의한 규칙이 아니다.
 
+## 저장소와 브랜치
+
+- 저장소: https://github.com/hyundai-autoeverSW/Titanic
+- 기준 브랜치는 `develop`이다. 작업 브랜치는 최신 `develop`에서 만들고, PR도 `develop`으로 연다.
+- `develop`에서 확인된 것을 `main`으로 올린다.
+
 ## 작업을 시작하기 전에
 
 1. `docs/specs/README.md`를 읽는다.
@@ -57,8 +63,8 @@ Jira의 Bug와 GitHub 이슈는 나눠 쓴다.
 
 ```
 cd infra
-cp .env.example .env    # 값을 채운다
+cp .env.example .env    # 값을 채운다. GRAFANA_ADMIN_PASSWORD가 비어 있으면 띄우지 않는다
 docker compose up -d --build
 ```
 
-서버는 `http://localhost:${SERVER_PORT}`, 관리용 주소(`/actuator/health`, `/actuator/prometheus`)는 컨테이너 안의 6060 포트에서만 열린다.
+서버는 `http://localhost:${SERVER_PORT}`, 관리용 주소(`/actuator/health`, `/actuator/prometheus`)는 컨테이너 안의 6060 포트에서만 열린다. Prometheus는 `http://localhost:9090`, Grafana는 `http://localhost:3000`이다(내 컴퓨터에서만 열린다).
