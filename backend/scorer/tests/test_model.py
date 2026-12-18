@@ -78,3 +78,28 @@ def test_rolling_loading(yard):
     _, once = M.evaluate(req, plan, yard=yard, params=dict(rolling_loading=False))
     assert rolling["targets"] == 6 and rolling["loaded_by_departure"]["S1"] == 6   # 마감(18,000초) 전에 선 차는 모두
     assert once["targets"] == 0                     # 0초에는 선 차가 없다
+
+
+def test_moves_cost_load_time(yard):
+    """재배치 작업 시간이 선적 시간에 들어간다 (연창의 PR #6 리뷰). 많이 옮길수록 load_time_s 가 늘어야 한다."""
+    st = json.loads((ROOT / "data" / "demo" / "initial_yard.json").read_text(encoding="utf-8"))
+    occ = {s["slot"]: s["vin"] for s in st["yard"]["slots"]}
+    moves, taken = [], set(occ)
+    for sl in sorted(occ, key=lambda k: yard.slot[k]["rows"]):
+        if len(moves) >= 100:
+            break
+        if any(n in taken for n in yard.nearer(sl)):
+            continue
+        lot = yard.slot[sl]["lot"]
+        to = next((k for k in reversed(yard.order) if yard.slot[k]["lot"] == lot and k not in taken
+                   and all(d in taken for d in yard.deeper(k))), None)
+        if to is None:
+            continue
+        taken.discard(sl)
+        taken.add(to)
+        moves.append(dict(order=len(moves) + 1, vin=occ[sl], from_slot=sl, to_slot=to))
+    req = dict(base_s=0, level="LARGE", yard=st["yard"], events=[])
+    none, _ = M.evaluate(req, None, [], yard=yard)
+    many, _ = M.evaluate(req, None, moves, yard=yard)
+    assert many["moved"] == 100 and many["blocked"] == 0
+    assert many["amr_work_s"] > 0 and many["load_time_s"] > none["load_time_s"]
