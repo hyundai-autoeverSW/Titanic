@@ -76,6 +76,20 @@ def test_levels_grow(yard, demo):
     assert inside <= moved["MEDIUM"]
 
 
+def test_no_worse_than_none(yard, demo):
+    """옮긴 차가 다른 차 앞을 새로 막아 옮겨 세움이 무대응보다 늘면 안 된다 (v1 받는 칸 고르기)."""
+    plan = M.read_csv(DEMO / "production_plan.csv")
+
+    def relocations(level):
+        req = request(demo, level)
+        moves, assignments = planner.propose(req, yard)
+        return M.evaluate(copy.deepcopy(req), plan, moves, assignments, yard=yard)[0]["relocations"]
+
+    base = relocations("NONE")
+    for level in LEVELS:
+        assert relocations(level) <= base, level
+
+
 def test_small_takes_first_ship_cars(yard, demo):
     req = request(demo, "SMALL")
     moves, _ = planner.propose(req, yard)

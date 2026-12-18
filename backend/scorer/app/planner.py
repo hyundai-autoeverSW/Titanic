@@ -20,6 +20,9 @@
 - 통로 쪽에 차가 있으면 그 차를 먼저 옮긴다 (작은 order). 오는 중인 차가 막고 있으면 그 차는 옮기지 않는다
 - 받는 칸은 비어 있고, 막히지 않았고, 안쪽 칸이 모두 찼다
 - 받는 칸은 아직 비울 차가 남은 줄에는 두지 않는다 (다시 막지 않게)
+
+받는 칸 고르기 (v1): 같은 줄 안쪽에 더 먼저 실릴 지역의 차가 있으면 옮긴 차가 그 앞을 막아 선적 때 옮겨 세움이 는다.
+그래서 새로 막는 차 수가 가장 적은 칸을, 같으면 기본 채움 차례가 빠른 칸을 고른다.
 """
 from __future__ import annotations
 
@@ -83,13 +86,26 @@ class _Plan:
             return False                        # 비울 차가 남은 줄에 넣으면 다시 막는다
         return all(d in self.occ for d in y.deeper(slot))
 
-    def destination(self, lot: str | None, avoid: str) -> str | None:
-        lots = [lot] if lot else list(self.by_lot)
-        for name in lots:
+    def region_rank(self, vin: str | None) -> int:
+        return RANK.get(self.vehicle.get(vin, {}).get("region"), NOT_TARGET)
+
+    def blocks(self, slot: str, rank: int) -> int:
+        """slot 에 rank 인 차를 세우면 새로 앞을 막게 되는 차 수: 같은 줄 안쪽에서 더 먼저 실릴 차."""
+        return sum(1 for d in self.yard.deeper(slot) if self.region_rank(self.occ.get(d)) < rank)
+
+    def destination(self, lot: str | None, avoid: str, rank: int = NOT_TARGET) -> str | None:
+        """받을 칸. 새로 막는 차가 가장 적은 칸을, 같으면 기본 채움 차례가 빠른 칸을 고른다."""
+        best, best_cost = None, None
+        for name in ([lot] if lot else list(self.by_lot)):
             for sl in self.by_lot.get(name, []):
-                if sl != avoid and self.fillable(sl):
+                if sl == avoid or not self.fillable(sl):
+                    continue
+                cost = self.blocks(sl, rank)
+                if cost == 0:
                     return sl
-        return None
+                if best_cost is None or cost < best_cost:
+                    best, best_cost = sl, cost
+        return best
 
     def move(self, slot: str) -> bool:
         """slot 의 차를 같은 주차장의 다른 칸으로. 통로 쪽 차를 먼저 옮긴다. 못 옮기면 False."""
@@ -99,7 +115,7 @@ class _Plan:
         if any(not self.parked(n) for n in ahead) or not self.parked(slot):
             return False                        # 오는 중인 차는 moves 로 옮길 수 없다
         for n in ahead + [slot]:
-            to = self.destination(self.yard.slot[n]["lot"], n)
+            to = self.destination(self.yard.slot[n]["lot"], n, self.region_rank(self.occ[n]))
             if to is None:
                 return False
             vin = self.occ.pop(n)
@@ -143,7 +159,7 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
     if level in ("MEDIUM", "LARGE"):
         for sl in sorted(plan.reserved & closed):
             vin = plan.occ.get(sl)
-            to = plan.destination(None, sl)
+            to = plan.destination(None, sl, plan.region_rank(vin))
             if vin and to:
                 plan.occ[to] = plan.occ.pop(sl)
                 assignments.append(dict(vin=vin, slot=to))
