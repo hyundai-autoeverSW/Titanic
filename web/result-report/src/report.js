@@ -294,28 +294,26 @@ export function movesCsv(model) {
 
 export const REPORT_STYLE = `
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:#06080B;color:#E6EBF2;font-family:Pretendard,"Malgun Gothic",sans-serif;font-size:14px;
+body{background:#FFFFFF;color:#1A1F27;font-family:Pretendard,"Malgun Gothic",sans-serif;font-size:14px;
  font-feature-settings:"tnum";padding:32px 0}
-.sheet{max-width:1420px;margin:0 auto;padding:26px 34px;border-top:3px solid #FFB300;
- background:linear-gradient(180deg,rgba(6,8,11,.90),rgba(6,8,11,.80))}
-h1{font-size:22px;font-weight:700;letter-spacing:1.5px;color:#FFB300}
-h2{font-size:15px;font-weight:700;letter-spacing:1.5px;color:#FFB300;margin:30px 0 10px;padding-left:10px;border-left:3px solid #FFB300}
+.sheet{max-width:1420px;margin:0 auto;padding:26px 34px;border-top:3px solid #FFB300;background:#FFFFFF}
+h1{font-size:22px;font-weight:700;letter-spacing:1.5px;color:#9A6700}
+h2{font-size:15px;font-weight:700;letter-spacing:1.5px;color:#9A6700;margin:30px 0 10px;padding-left:10px;border-left:3px solid #FFB300}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
-.mut{color:#B9C0CA}
-.meta{font-size:13px} .meta b{color:#fff}
+.mut{color:#5F6B7A}
+.meta{font-size:13px} .meta b{color:#1A1F27}
 .cards{display:flex;gap:14px;margin-top:20px}
-.card{flex:1;border-top:3px solid #FFB300;background:rgba(255,179,0,.08);padding:12px 16px}
-.card .k{font-size:12.5px;color:#B9C0CA} .card .v{font-size:30px;font-weight:700} .card .s{font-size:12.5px;color:#ffe2a0;min-height:1em}
+.card{flex:1;border-top:3px solid #FFB300;background:#FFF8E6;padding:12px 16px}
+.card .k{font-size:12.5px;color:#5F6B7A} .card .v{font-size:30px;font-weight:700} .card .s{font-size:12.5px;color:#8A5A00;min-height:1em}
 table{width:100%;border-collapse:collapse;margin-top:12px}
-th{text-align:left;font-weight:500;color:#B9C0CA;font-size:12.5px;padding:0 8px 8px}
-td{padding:11px 8px;font-size:14px;border-top:1px solid rgba(255,255,255,.18);white-space:nowrap}
-th.act{color:#FFB300} td.act{font-size:15px;font-weight:700} td.err{font-size:13px;color:#B9C0CA} td.vs{font-size:13.5px;color:#ffe2a0}
+th{text-align:left;font-weight:500;color:#5F6B7A;font-size:12.5px;padding:0 8px 8px}
+td{padding:11px 8px;font-size:14px;border-top:1px solid #E3E6EA;white-space:nowrap}
+th.act{color:#9A6700} td.act{font-size:15px;font-weight:700} td.err{font-size:13px;color:#5F6B7A} td.vs{font-size:13.5px;color:#8A5A00}
 .list td{padding:7px 8px;font-size:13px}
-.ok{color:#7FD6A4} .bad{color:#FF8A87}
+.ok{color:#1B7F4B} .bad{color:#C62828}
 .note{margin-top:10px;font-size:13px}
 .foot{margin-top:28px;font-size:12.5px}
-@media print{body{background:#fff;color:#111;padding:0}.sheet{background:none;max-width:none}
- .mut,th,td.err{color:#555}td.vs,.card .s{color:#8a5a00}.card{background:#fff8e6}td{border-top-color:#ccc}}
+@media print{body{padding:0}.sheet{max-width:none}}
 `;
 
 function td(text, cls = '') {
