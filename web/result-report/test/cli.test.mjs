@@ -16,7 +16,7 @@ test('CLI: 예시 JSON 으로 HTML 한 장과 CSV 셋을 쓴다', async () => {
     const code = await main([join(EXAMPLES, 'order_result.json'), join(EXAMPLES, 'actual.json'), '--out', out]);
     assert.equal(code, 0);
     assert.deepEqual(readdirSync(out).sort(), ['assignments.csv', 'comparison.csv', 'moves.csv', 'report.html']);
-    assert.match(readFileSync(join(out, 'report.html'), 'utf8'), /결과 요약/);
+    assert.match(readFileSync(join(out, 'report.html'), 'utf8'), /예측과 실제/);
     assert.match(readFileSync(join(out, 'moves.csv'), 'utf8'), /^order,vin,from_slot,to_slot\n/);
   } finally {
     rmSync(out, { recursive: true, force: true });

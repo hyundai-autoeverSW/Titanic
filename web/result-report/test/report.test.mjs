@@ -59,12 +59,15 @@ test('시각과 길이를 화면 문구로', () => {
 
 // ---------------------------------------------------------------- HTML (dashboard 예시)
 
-test('HTML: 결과 요약의 큰 숫자와 표가 f4_summary.html 의 구성과 같다', () => {
+test('HTML: 큰 숫자와 비교표 (숫자는 f4_summary.html, 배치는 결과 보고서 시안)', () => {
   const { html } = buildReport(ORDER, ACTUAL, { generatedAt: '2026-12-18T00:00:00Z' });
   const t = text(html);
   assert.match(html, /^<!doctype html>/);
   assert.match(html, /<title>결과 보고서 · 6f1c2a9e-0000-4000-8000-000000000001<\/title>/);
-  assert.match(t, /요청 6f1c2a9e-0000-4000-8000-000000000001 · 기준 시각 D\+1 14:32 · 선택한 대응안 중간 · 추천 중간/);
+  assert.match(t, /결과 보고서 중간 대응안 실행 결과와 예측값 비교 기준 시각 D\+1 14:32 선택한 대응안 중간 추천 대응안 중간 요청 ID 6f1c2a9e-0000-4000-8000-000000000001/);
+  // 큰 숫자: 배 출항(실제 출항 시각과 계획과의 차이), 단축 시간, 재배치 차량
+  assert.match(t, /S1 출항 결과 정시 출항 D\+1 19:55 출항 · 계획 시각보다 5분 빠름 무대응 시 2시간 10분 지연/);
+  assert.match(t, /선적 소요 시간 단축 무대응 대비 · 예측 2시간 24분 2시간 21분 재배치 차량 예측 214대 212대/);
 
   // 큰 숫자 세 개 (f4: 단축 시간, S1 출항, 재배치 차량)
   assert.deepEqual(headlineCards(reportModel(ORDER, ACTUAL)), [
@@ -88,8 +91,25 @@ test('HTML: 결과 요약의 큰 숫자와 표가 f4_summary.html 의 구성과 
     ['옮겨 세움', '285회', '44회', '41회', '\u22123회', '\u2212244회'],
     ['AMR 이동 거리', '412 km', '325 km', '318 km', '\u22127 km', '\u221294 km'],
   ]);
-  assert.match(html, /<td class="mut bad">D\+1 22:10 · 지연<\/td>/);
-  assert.match(html, /<td class="act ok">D\+1 19:55 · 정시<\/td>/);
+  assert.match(html, /<td>S1 출항<span class="time-plan">계획 D\+1 20:00<\/span><\/td>/);
+  assert.match(html, /<td class="quiet bad">D\+1 22:10 · 지연<\/td>/);
+  assert.match(html, /<td class="actual ok">D\+1 19:55 · 정시<\/td>/);
+  // 무대응 대비: 좋아진 것은 녹색, 비용(재배치 차량, AMR 작업 시간)은 칠하지 않는다, 같으면 옅게
+  assert.deepEqual(comparisonRows(reportModel(ORDER, ACTUAL)).map((r) => r.vsNoneTone),
+    ['positive', 'positive', '', '', '', 'positive', 'positive']);
+  assert.match(html, /<td class="positive">2시간 21분 단축<\/td>/);
+  assert.match(html, /<td class="quiet">동일<\/td><td class="quiet">동일<\/td>/);
+  assert.match(html, /<td>\+212대<\/td>/);
+});
+
+test('HTML: 배 출항 설명은 데이터에서 만든다 (늦으면 지연, 실제값 기록 전이면 예측 시각)', () => {
+  const late = clone(ACTUAL);
+  late.summary.ships[0].expected_s = late.summary.ships[0].planned_s + 600;
+  late.summary.ships[0].on_time = false;
+  assert.match(text(buildReport(ORDER, late).html), /S1 출항 결과 지연 출항 D\+1 20:10 출항 · 계획 시각보다 10분 지연/);
+  const before = text(buildReport({ ...clone(ORDER), actual: null }).html);
+  assert.match(before, /중간 대응안의 예측값 \(실제값 기록 전\)/);
+  assert.match(before, /S1 출항 결과 기록 전 예측 D\+1 19:52 출항 무대응 시 2시간 10분 지연/);
 });
 
 test('HTML: 생산계획 수정과 재배치 목록', () => {
@@ -252,7 +272,7 @@ test('명세 예시 M5, M6 으로도 만든다 (제안 칸 ships, amr_* 가 없�
     ['옮겨 세움', '285회', '180회', '193회', '+13회', '\u221292회'],
     ['AMR 이동 거리', '-', '-', '-', '-', '-'],
   ]);
-  assert.match(text(html), /선박 출항 -/);
+  assert.match(text(html), /선박 출항 결과 -/);
   assert.equal(files['assignments.csv'], 'seq,slot\n1006,B4-12-8\n1007,B4-13-8\n');
   assert.equal(files['moves.csv'], 'order,vin,from_slot,to_slot\n1,KMHR381A7TU001000,B3-117-2,B5-40-8\n');
   assert.ok(!parseCsv(files['comparison.csv']).some((r) => r[0] === 'amr_work_s'), '모든 값이 없는 지표는 줄을 넣지 않는다');
