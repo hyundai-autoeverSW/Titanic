@@ -10,6 +10,8 @@
 | --- | --- |
 | `tools/export_yard.bat` | 칸 목록(`data/yard_slots.csv`)과 칸마다 들어가는 쪽(`data/yard_access.csv`)을 Unreal 계산 코어로 뽑는다. `layout.json`이 바뀔 때만 다시 돌린다 |
 | `tools/check_plan.bat` | 생산계획서를 Unreal 과 같은 파서(`FProductionPlan`)로 읽어 본다 |
+| `tools/measure_core.bat` | 간이 모형의 매개변수(공장에서 칸까지 시간, 배 안 층마다 싣는 시간과 간격)를 계산 코어로 잰다. 결과는 `data/measure/`, 읽은 값은 `MODEL.md` |
+| `MODEL.md` | 간이 모형(C-02) 설계 초안 |
 | `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
 | `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
 | `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
