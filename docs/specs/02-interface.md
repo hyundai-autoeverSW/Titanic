@@ -2,7 +2,18 @@
 
 > 상태: 초안. 팀이 합의한 문서가 아니다. "제안"이라고 적힌 칸은 담당자 확인 전이다. [문서 목록](README.md)
 
-Unreal, 서버, 계산 서버가 주고받는 것을 정한다. 세 곳이 서로를 기다리지 않고 따로 만들 수 있게 하는 계약이다. 생산계획서, 칸, 차량 기록의 형식은 재원의 [`docs/simulation.md`](../simulation.md)와 [`docs/yard.md`](../yard.md)가 기준이고, 이 문서는 그 이름과 단위를 그대로 쓴다. 둘이 다르면 그쪽이 맞다.
+세 곳(Unreal, 서버, 계산 서버)이 서로를 기다리지 않고 따로 만들 수 있게 하는 계약이다. 경계마다 기준 문서가 하나씩 있다.
+
+| 경계 | 기준 문서 | 주인 |
+| --- | --- | --- |
+| Unreal ↔ 서버 | 재원의 [`docs/dashboard/api.md`](../dashboard/api.md), [`backend.md`](../dashboard/backend.md), [예시](../dashboard/examples/) | 재원, 지우 |
+| 서버 ↔ 계산 서버 | 이 문서 3절 | 지우, 연창, 우린 |
+| 서버 안의 상태와 오류 | 이 문서 4~6절 | 지우 |
+| 생산계획서, 운항 계획, 주차면, 차량 기록 | 재원의 [`docs/simulation.md`](../simulation.md), [`docs/yard.md`](../yard.md) | 재원 |
+
+이름, 단위, 값(이벤트 종류, 단계 번호, 지역 코드, 지표 이름)은 모두 `docs/dashboard/api.md`를 따른다. 이 문서는 그 이름을 그대로 쓰고 새로 만들지 않는다. 둘이 다르면 그쪽이 맞다.
+
+> `docs/dashboard`는 아직 `feat/dashboard-hud` 브랜치에만 있다. develop에 합쳐지기 전에는 위 링크가 develop에서 열리지 않는다.
 
 ## 1. 흐름
 
@@ -11,219 +22,103 @@ sequenceDiagram
   participant U as Unreal
   participant S as 서버
   participant C as 계산 서버
-  U->>S: M1 비교 요청 (POST /api/orders)
-  S-->>U: M2 접수 (202)
-  loop 단계마다 (NONE, SMALL, MEDIUM, LARGE)
-    S->>C: M3 계산 요청 (POST /evaluate)
-    C-->>S: M4 계산 결과
+  U->>S: POST /api/comparisons (상태, 이벤트)
+  S-->>U: 202 comparison_id, QUEUED
+  loop 단계마다 0 미대응, 1, 2, 3
+    S->>C: POST /evaluate
+    C-->>S: 단계 결과 (지표, 재배치 목록)
   end
-  S->>C: M7 추천 요청 (POST /recommend)
-  C-->>S: M8 추천
-  U->>S: 결과 조회 (GET /api/orders/{id})
-  S-->>U: M5 결과
-  Note over U: 고른 단계로 이어서 재생
-  U->>S: M6 실제값 (POST /api/orders/{id}/actual)
+  S->>C: POST /recommend
+  C-->>S: 추천 단계와 이유
+  loop 1초마다
+    U->>S: GET /api/comparisons/{id}
+    S-->>U: QUEUED, RUNNING, DONE 또는 FAILED
+  end
+  U->>S: POST /api/comparisons/{id}/selection
+  Note over U: 고른 단계의 재배치 목록대로 이어서 재생
+  U->>S: POST /api/comparisons/{id}/actuals
 ```
 
 Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소는 바깥에 열지 않는다.
 
-계산이 금방 끝나면 M2 없이 M1의 응답으로 M5를 바로 돌려줄 수 있다. 계산 한 번의 시간을 잰 뒤에 정한다.
+## 2. Unreal ↔ 서버: 서버가 지킬 것
 
-## 2. 공통 규칙
+주소, 본문, 예시는 [`api.md`](../dashboard/api.md)와 [`backend.md`](../dashboard/backend.md)를 그대로 따른다. 여기에는 서버 쪽에서 정해야 하는 것만 모은다.
 
-| 항목 | 규칙 | 근거 |
+| 항목 | 서버가 하는 일 | 근거 |
 | --- | --- | --- |
-| 형식 | JSON, UTF-8 | |
-| 칸 이름 | 소문자와 밑줄 (`start_s`, `next_seq`처럼) | 재원의 CSV 제목과 맞춤. 제안 |
-| 시각 | 시뮬레이션 시각, **초**. 계획의 첫 차가 0. 이름 끝에 `_s` | `base_s`, `time_s` |
-| 차 | `vin`. 계획서 순번이 필요하면 `seq` | 생산계획서 |
-| 칸 | 칸 번호 `구역-열-칸` (예: `B3-117-5`) | `yard.md` |
-| 배 | `S1`, `S2` | 생산계획서의 `ship` |
-| 지역 | `미국`, `유럽`, `중동` | 생산계획서의 `region` |
-| 칸 상태 | `empty`, `reserved`, `occupied` | `yard_slots.csv` |
-| 차량 상태 | `ON_LINE`, `FINISHED`, `IN_TRANSIT`, `PARKED`, `LOADING`, `LOADED` | `yard.md` |
-| 번호 | `order_id`, `job_id`는 UUID | 추측해서 남의 결과를 열지 못하게 |
-| 단계 | `NONE` 무대응, `SMALL` 덜 바꿈, `MEDIUM` 중간, `LARGE` 많이 바꿈 | |
+| 접수 | `POST /api/comparisons`는 1초 안에 `202 {"comparison_id", "status": "QUEUED"}`. 계산은 뒤에서 | api.md |
+| 조회 | `GET /api/comparisons/{id}`. `DONE`일 때만 `baseline`, `options`, `recommendation` | api.md |
+| 선택, 실제값 | `selection`, `actuals`는 저장하고 `204`. `actuals`를 다시 받으면 나중 것으로 덮어씀 | backend.md |
+| 본문 크기 | 요청이 1~2 MB(Unreal 쪽 추정)라 요청 크기 제한을 4 MB 이상으로 | backend.md |
+| 요청 번호 | `R-` + 네 자리 (`R-0147`). 화면에 그대로 보인다 | backend.md. 서버가 정한다고 적힘 |
+| 같은 요청 재전송 | 새 번호로 새로 계산한다. `Idempotency-Key` 머리말이 오면 같은 키는 처음 번호를 돌려준다. Unreal은 보내지 않아도 된다 | backend.md + 제안 |
+| `saved_s` | 서버가 계산한다. 미대응의 `load_complete_s` − 그 단계의 `load_complete_s` | backend.md의 정의 |
+| 대기열이 참 | `429`, `QUEUE_FULL` | 제안. **api.md에 없음. 재원에게 알릴 것** |
+| 오류 본문 | `{"code", "message", "field"}`. `message`는 화면에 그대로 나오는 한국어 한 문장 | api.md |
 
-## 3. 서버 API (Unreal이 부른다)
+Unreal은 조회를 30초 기다리고 실패로 표시한다. 서버의 계산 제한 시간은 이 안에 들어와야 한다(6절).
+
+## 3. 서버 ↔ 계산 서버
+
+### 3.1 주소
 
 | 방식 | 주소 | 하는 일 | 보내는 것 | 돌아오는 것 |
 | --- | --- | --- | --- | --- |
-| POST | `/api/orders` | 비교 요청 접수 | M1. 머리말 `Idempotency-Key` | 202, M2 |
-| GET | `/api/orders/{order_id}` | 진행 상태와 결과 | 없음 | 200, M5 |
-| POST | `/api/orders/{order_id}/jobs/{job_id}/attempts` | 실패한 단계를 다시 계산 | 없음 | 202 |
-| POST | `/api/orders/{order_id}/actual` | 고른 단계와 끝까지 돌린 뒤의 실제값 | M6 | 200 |
-
-### 응답 번호
-
-| 번호 | 언제 | 본문 |
-| --- | --- | --- |
-| 200 | 조회, 기록 성공 | |
-| 202 | 접수됨. 결과는 조회로 | M2 |
-| 400 | 양식이 틀리거나 값이 범위를 벗어남 | 오류 (아래) |
-| 404 | 그런 번호가 없음 | 오류 |
-| 409 | 같은 `Idempotency-Key`로 다른 내용이 옴. 또는 이미 실제값이 기록됨 | 오류 |
-| 429 | 기다리는 작업이 `JOB_QUEUE_MAX`를 넘음 | 오류 |
-
-같은 `Idempotency-Key`로 같은 내용이 다시 오면 새로 만들지 않고 처음의 202와 M2를 그대로 돌려준다.
-
-### 오류 본문
-
-```json
-{ "code": "INVALID_FIELD", "message": "events[0].amount 는 0 이상 1 이하여야 한다", "field": "events[0].amount" }
-```
-
-| `code` | 뜻 |
-| --- | --- |
-| `INVALID_FIELD` | 칸 하나가 틀림. `field`에 어느 칸인지 |
-| `MISSING_FIELD` | 꼭 있어야 할 칸이 없음 |
-| `NOT_FOUND` | 번호가 없음 |
-| `CONFLICT` | 409의 경우 |
-| `QUEUE_FULL` | 429의 경우 |
-
-## 4. 계산 서버 API (서버가 부른다)
-
-| 방식 | 주소 | 하는 일 | 보내는 것 | 돌아오는 것 |
-| --- | --- | --- | --- | --- |
-| POST | `/evaluate` | 단계 하나를 계산. 비교 요청 한 건에 네 번 부른다 | M3 | 200, M4 |
-| POST | `/recommend` | 네 결과 가운데 하나를 추천 | M7 | 200, M8 |
+| POST | `/evaluate` | 단계 하나를 계산. 비교 요청 한 건에 네 번(0~3) 부른다 | [S1](examples/S1-evaluate-request.json) | 200, [S2](examples/S2-evaluate-response.json) |
+| POST | `/recommend` | 네 결과 가운데 하나를 권한다 | [S3](examples/S3-recommend-request.json) | 200, [S4](examples/S4-recommend-response.json) |
 | GET | `/health` | 살아 있는지 | 없음 | 200 |
 
 `SCORER_TOKEN`이 설정돼 있으면 서버는 `X-Scorer-Token` 머리말을 붙이고, 계산 서버는 맞지 않으면 401로 답한다.
 
-| 계산 서버의 답 | 서버가 하는 일 |
-| --- | --- |
-| 200 | 결과 저장. 단계는 `DONE` |
-| 400, 401, 500 | `FAILED`, `SCORER_ERROR` |
-| 503 (바쁨) | 잠시 뒤 다시 보냄. 횟수 상한은 정해지지 않았다 |
-| `SCORER_TIMEOUT_S`(기본 300초) 안에 답 없음 | `FAILED`, `TIMEOUT` |
-| 연결 안 됨 | `FAILED`, `SCORER_UNREACHABLE` |
+### 3.2 단계 계산 요청 `POST /evaluate` · [S1](examples/S1-evaluate-request.json)
 
-## 5. 메시지
-
-예시 파일의 VIN은 병합되지 않고 닫힌 PR #3의 생산계획서 본보기(2,666대)에서 가져왔다. `develop`의 본보기(1,333대)는 `vin` 칸이 비어 있어 Unreal이 공장의 규칙과 순번으로 VIN을 만든다. 같은 VIN이 나오는지는 확인하지 않았다. 시각, 요약 숫자, 칸 번호는 지어낸 값이다.
-
-### M1 비교 요청 · [예시](examples/M1-compare-request.json)
-
-| 칸 | 형 | 필수 | 뜻 | 검사 |
-| --- | --- | --- | --- | --- |
-| `base_s` | 수 | 예 | 기준 시각. 이벤트를 누른 순간 | 0 이상 |
-| `yard` | 대기장 상태 | 예 | 아래 6.2 | |
-| `events` | 이벤트 목록 | 예 | 아래 6.1 | 1개 이상 |
-
-### M2 접수 응답 · [예시](examples/M2-accepted.json)
+Unreal이 보낸 본문에 계산할 단계 하나를 더해 그대로 넘긴다.
 
 | 칸 | 형 | 뜻 |
 | --- | --- | --- |
-| `order_id` | UUID | 요청 번호 |
-| `status` | 상태 | 처음에는 `QUEUED` |
-| `jobs` | 목록 | 단계마다 `job_id`, `level` |
+| `comparison_id` | 글자 | 요청 번호. 기록용 |
+| `level` | 수 | `0` 미대응, `1`, `2`, `3` |
+| `scenario_id`, `base_time_s`, `event`, `yard_state` | | Unreal이 보낸 값 그대로. 뜻은 api.md의 "데이터 항목" |
 
-### M3 계산 요청 · [예시](examples/M3-evaluate-request.json)
-
-M1의 `base_s`, `yard`, `events`에 `level`(계산할 단계) 하나를 더한다.
-
-### M4 계산 결과 · [예시](examples/M4-evaluate-response.json)
+### 3.3 단계 계산 결과 · [S2](examples/S2-evaluate-response.json)
 
 | 칸 | 형 | 뜻 |
 | --- | --- | --- |
-| `level` | 단계 | 받은 그대로 |
-| `summary` | 요약 숫자 | 아래 6.4 |
-| `assignments` | 칸 배정 목록 | 아래 6.3. `NONE`은 기본 규칙을 따르므로 비울 수 있다 |
-| `moves` | 재배치 목록 | 아래 6.3. `NONE`은 빈 목록 |
-| `scorer_version` | 글자 | 계산 서버의 버전 (커밋 번호 등) |
+| `level` | 수 | 요청과 같은 값 |
+| `name` | 글자 | 카드 제목. 예: `최소 이동`, `부분 재배치`, `전면 재배치`. 미대응은 `미대응` |
+| `summary` | 글자 | 카드 설명 한 줄 |
+| `metrics` | 덩어리 | api.md의 `metrics`에서 `saved_s`를 뺀 것. 뜻과 재는 법은 backend.md의 "지표 계산 기준" |
+| `moves` | 목록 | api.md의 재배치 목록(`order`, `vin`, `from`, `to`). 미대응은 빈 목록 |
+| `model_version` | 글자 | 계산 서버의 버전. 예측과 실제를 비교할 때 쓴다. 제안 |
 | `elapsed_ms` | 수 | 계산에 걸린 시간 |
 
-### M5 결과 조회 응답 · [예시](examples/M5-order-result.json)
+`moves`는 api.md와 backend.md의 "재배치 목록의 조건"을 지켜야 한다. 지키지 않은 항목은 Unreal이 건너뛰므로 예측과 실제가 어긋난다.
 
-| 칸 | 형 | 뜻 |
-| --- | --- | --- |
-| `order_id`, `base_s` | | 요청 그대로 |
-| `status` | 상태 | 단계들의 상태에서 계산한다. 아래 7 |
-| `jobs` | 목록 | 단계마다 `job_id`, `level`, `status`, 끝났으면 `summary`와 `assignments`, `moves`, 실패했으면 `failure_reason` |
-| `recommendation` | | 네 단계가 끝난 뒤 채워진다. `level`, `reason` |
+### 3.4 추천 `POST /recommend` · [S3](examples/S3-recommend-request.json), [S4](examples/S4-recommend-response.json)
 
-### M6 실제값 · [예시](examples/M6-actual.json)
+보내는 것: `comparison_id`, `event`, `baseline`(0단계의 `metrics`), `options`(1~3단계의 `level`, `name`, `metrics`, `moved_count`).
+돌아오는 것: `level`과 `reason`(한국어 한두 문장, 화면에 그대로 나온다).
 
-| 칸 | 형 | 뜻 |
-| --- | --- | --- |
-| `level` | 단계 | 사용자가 고른 단계 |
-| `summary` | 요약 숫자 | Unreal에서 끝까지 돌린 뒤의 값 |
+서버는 추천의 기준을 모른다. 받은 것을 그대로 보관하고 Unreal에 돌려준다.
 
-### M7 추천 요청 · [예시](examples/M7-recommend-request.json), M8 추천 · [예시](examples/M8-recommend-response.json)
+### 3.5 계산 서버의 답에 따라 서버가 하는 일
 
-M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `level`과 `reason`(한두 줄)을 돌려준다. 서버는 추천의 기준을 모르고, 받은 것을 그대로 보관하고 돌려준다.
-
-## 6. 되풀이되는 덩어리
-
-### 6.1 이벤트 (초안: 우린)
-
-| 칸 | 형 | 필수 | 뜻 |
-| --- | --- | --- | --- |
-| `type` | 종류 | 예 | 아래 표 |
-| `target` | 글자 | 종류에 따라 | 무엇에 일어났나 |
-| `amount` | 수 | 종류에 따라 | 얼마나 |
-| `start_s` | 수 | 예 | 언제부터 |
-| `duration_s` | 수 | 아니오 | 한 번에 끝나는 종류는 비움 |
-| `known_s` | 수 | 아니오 | 언제 통보받았나. 비우면 `start_s`. 제안 |
-
-| `type` | `target` | `amount` | 출처 |
-| --- | --- | --- | --- |
-| `PRODUCTION_DELAY` 생산 지연 | 공장 `EV`, `F1`~`F5` | 평소 대비 생산량 비율, 0 이상 1 이하 | `backend/README.md` |
-| `QUALITY_HOLD` 품질 보류 | `vin` 목록 또는 차종 | 없음 | `backend/README.md` |
-| `SHIP_DELAY` 배 지연 | `S1`, `S2` | 늦어지는 초. 이르면 음수 | 제안 |
-| `ROBOT_DOWN` 로봇 고장 | 인계 구역 `B`, `C` | 줄어드는 조 수. 그 구역의 조 수 이하 | 제안 |
-
-### 6.2 대기장 상태 (초안: 재원)
-
-| 칸 | 담는 것 | 비고 |
-| --- | --- | --- |
-| `plan_ref` | 어느 생산계획서로 돌렸는가 | 계획서 전체를 보내지 않고 가리킨다. 무엇으로 가리킬지는 정해지지 않았다. 제안 |
-| `next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` | 그 뒤의 계획은 계획서에서 읽는다. 제안 |
-| `slots` | 빈칸이 아닌 칸만. `slot`, `state`, `vin` | `yard_slots.csv`의 칸 이름. 칸 목록은 `layout.json`에서 양쪽이 같은 규칙으로 푼다 |
-| `vehicles` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `state` | `vehicles.csv`의 칸 이름 |
-| `robots` | 인계 구역별 조 수 | 기본 `B` 28, `C` 16 |
-
-### 6.3 칸 배정과 재배치 (초안: 연창)
-
-**칸 배정** `assignments`: 아직 주차하지 않은 차를 어느 칸에 세울지. `parking_assignment.csv`와 같은 내용이다.
-
-| 칸 | 뜻 |
+| 계산 서버의 답 | 서버가 하는 일 |
 | --- | --- |
-| `vin` 또는 `seq` | 어느 차 |
-| `slot` | 어느 칸 |
+| 200 | 결과 저장. 그 단계는 `DONE` |
+| 400, 401, 500 | 그 단계는 `FAILED`, `SCORER_ERROR` |
+| 503 (바쁨) | 잠시 뒤 다시 보낸다. 횟수 상한은 정해지지 않았다 |
+| `SCORER_TIMEOUT_S` 안에 답 없음 | `FAILED`, `TIMEOUT` |
+| 연결 안 됨 | `FAILED`, `SCORER_UNREACHABLE` |
 
-**재배치** `moves`: 이미 서 있는 차를 옮긴다. 제안.
+## 4. 서버 안의 상태
 
-| 칸 | 뜻 |
+비교 요청 하나(comparison)에 단계(job) 넷(0~3)과 추천 하나가 붙는다. 단계마다 시도(attempt) 기록이 쌓이고, 단계의 상태는 마지막 시도를 따른다.
+
+| 단계의 상태 | 뜻 |
 | --- | --- |
-| `vin` | 어느 차 |
-| `from_slot`, `to_slot` | 어디서 어디로 |
-| `order` | 몇 번째로 옮기나 |
-
-같은 칸이나 같은 차가 두 번 나오면 안 된다. Unreal은 지금 칸 배정을 시작할 때 파일로 한 번 읽는다. 돌아가는 도중에 받는 기능과 재배치를 실행하는 기능은 아직 없다.
-
-### 6.4 요약 숫자 (초안: 우린)
-
-재원의 시뮬레이션이 이미 세는 숫자를 쓴다.
-
-| 이름 | 뜻 | 단위 |
-| --- | --- | --- |
-| `relocations` | 선적 때 앞을 막은 차를 옮겨 세운 횟수 | 회 |
-| `out_of_order` | 차례를 어기고 실은 차 | 대 |
-| `blocked` | 배정한 칸에 세울 수 없어 기본 규칙으로 넘긴 차 | 대 |
-| `load_time_s` | 선적을 시작해서 마칠 때까지 | 초 |
-| `exit_wait_avg_s`, `exit_wait_max_s` | 공장 출구에서 기다린 시간 | 초 |
-| `departures` | 출항 횟수 | 회 |
-| `moved` | 대응안이 재배치한 차. 제안 | 대 |
-
-절약 시간은 `NONE`과 다른 단계의 `load_time_s`를 빼서 구하는 것이 제안이다.
-
-## 7. 상태
-
-| 단계(job)의 상태 | 뜻 |
-| --- | --- |
-| `QUEUED` | 기다림. 동시에 `JOB_MAX_CONCURRENCY`(기본 2)개까지 돈다 |
+| `QUEUED` | 기다림. 동시에 `JOB_MAX_CONCURRENCY`개까지 돈다 |
 | `RUNNING` | 계산 중 |
 | `DONE` | 끝남 |
 | `FAILED` | 실패. `failure_reason`이 붙는다 |
@@ -235,6 +130,38 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `SCORER_ERROR` | 계산 서버가 오류로 답함 |
 | `INTERRUPTED` | 계산 도중 서버가 재시작됨. 서버가 켜질 때 `RUNNING`으로 남은 것을 이것으로 바꾼다 |
 
-요청(order)의 상태는 저장하지 않고 단계들에서 계산한다. 하나라도 `QUEUED`나 `RUNNING`이면 `RUNNING`, 모두 `DONE`이면 `DONE`이다. 일부만 실패했을 때 무엇이라 부를지와 그때도 추천할지는 정해지지 않았다.
+비교 요청의 상태는 저장하지 않고 단계들에서 계산해 Unreal에 준다.
 
-다시 계산(`attempts`)하면 같은 단계에 시도 기록이 하나 더 쌓이고, 단계의 상태는 마지막 시도를 따른다.
+| Unreal에 주는 `status` | 조건 |
+| --- | --- |
+| `QUEUED` | 모든 단계가 `QUEUED` |
+| `RUNNING` | 하나라도 `RUNNING`이거나, 단계는 끝났고 추천을 기다림 |
+| `DONE` | 네 단계와 추천이 모두 끝남 |
+| `FAILED` | 한 단계라도 `FAILED`. `error.code`는 그 `failure_reason`. 제안 |
+
+일부 단계만 실패했을 때 나머지를 보여 줄지는 정해지지 않았다. 지금은 Unreal 화면이 전부 아니면 실패만 받으므로 위처럼 둔다.
+
+## 5. 오류 코드
+
+| `code` | HTTP | 언제 |
+| --- | --- | --- |
+| `INVALID_EVENT` | 400 | 이벤트 값이 범위를 벗어남. 범위는 backend.md의 "이벤트 입력 범위" |
+| `INVALID_FIELD` | 400 | 그 밖의 칸이 틀림. `field`에 어느 칸인지 |
+| `MISSING_FIELD` | 400 | 꼭 있어야 할 칸이 없음 |
+| `NOT_FOUND` | 404 | 그런 요청 번호가 없음 |
+| `QUEUE_FULL` | 429 | 기다리는 작업이 `JOB_QUEUE_MAX`를 넘음 |
+| `TIMEOUT`, `SCORER_UNREACHABLE`, `SCORER_ERROR`, `INTERRUPTED` | 조회의 `error.code` | 4절의 `failure_reason` |
+
+`INVALID_EVENT`는 api.md의 예시에 있는 이름이다. 나머지는 제안이다.
+
+## 6. 시간 예산
+
+Unreal은 접수 뒤 30초 안에 `DONE`을 받지 못하면 실패로 표시한다. 서버는 `/evaluate` 네 번과 `/recommend` 한 번을 그 안에 끝내야 한다.
+
+| 값 | 지금 | 비고 |
+| --- | --- | --- |
+| Unreal 조회 제한 | 30초 | backend.md |
+| `SCORER_TIMEOUT_S` | `.env.example`의 기본 300초 | **30초와 맞지 않는다.** 줄여야 한다 |
+| `JOB_MAX_CONCURRENCY` | 2 | 2이면 `/evaluate`가 두 번에 나뉘어 돈다 |
+
+계산 한 번의 시간을 재기 전까지의 가정: 동시에 2개씩 돌면 `/evaluate` 두 차례와 `/recommend` 한 번, 세 차례가 이어진다. 한 차례에 9초를 넘기면 30초를 넘는다(계산). 계산 시간을 잰 뒤 `SCORER_TIMEOUT_S`, `JOB_MAX_CONCURRENCY`, Unreal의 30초 가운데 무엇을 바꿀지 정한다.
