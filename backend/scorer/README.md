@@ -2,7 +2,7 @@
 
 계산 서버 자리다. 이벤트가 났을 때 무대응과 대응안 세 단계의 예상치를 간이 모형으로 계산하고 하나를 추천한다. 담당은 우린, 연창이다. 서버와 주고받는 형식은 `docs/specs/02-interface.md`(PR #4, 아직 develop 에 없음)와 `docs/dashboard/api.md`를 따른다.
 
-지금 있는 것은 시연용 데이터(Jira TTN-20, C-06)를 만드는 도구뿐이다. 계산 서버 자체와 언어는 정해지지 않았다. 아래 도구는 파이썬 표준 라이브러리와, 칸 목록을 뽑을 때만 MSVC 를 쓴다.
+지금 있는 것은 시연용 데이터(Jira TTN-20, C-06)를 만드는 도구와 간이 모형(TTN-16, C-02)의 설계와 시제품이다. 계산 서버의 언어는 파이썬으로 정했다(2026-12-18 연창과). 도구는 파이썬 표준 라이브러리와, 계산 코어를 돌릴 때만 MSVC 를 쓴다.
 
 ## 폴더
 
@@ -11,7 +11,9 @@
 | `tools/export_yard.bat` | 칸 목록(`data/yard_slots.csv`)과 칸마다 들어가는 쪽(`data/yard_access.csv`)을 Unreal 계산 코어로 뽑는다. `layout.json`이 바뀔 때만 다시 돌린다 |
 | `tools/check_plan.bat` | 생산계획서를 Unreal 과 같은 파서(`FProductionPlan`)로 읽어 본다 |
 | `tools/measure_core.bat` | 간이 모형의 매개변수(공장에서 칸까지 시간, 배 안 층마다 싣는 시간과 간격)를 계산 코어로 잰다. 결과는 `data/measure/`, 읽은 값은 `MODEL.md` |
-| `MODEL.md` | 간이 모형(C-02) 설계 초안 |
+| `MODEL.md` | 간이 모형(C-02) 설계 초안과 코어와 견준 결과 |
+| `model/simple_model.py` | 간이 모형 시제품. M3 요청과 대응안을 받아 summary 를 낸다 |
+| `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
 | `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
 | `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
 | `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
@@ -79,4 +81,3 @@ backend\scorer\tools\check_plan.bat                  :: Unreal 이 계획서를 
 - 시연 이벤트 시각 (재원)
 - Unreal 이 읽는 생산계획서(`unreal/Content/Data/sim/production_plan.csv`)를 이 계획서로 바꿀지. 요청의 `yard.plan_ref`가 파일 이름으로 계획서를 가리키므로 Unreal 과 계산 서버가 같은 파일을 가져야 한다 (재원)
 - "생산계획서 6장"(5차, 6차 회의)을 공장 여섯 곳으로 읽었다. Unreal 은 여섯 곳을 한 파일로 읽는다
-- 계산 서버의 언어 (우린, 연창)

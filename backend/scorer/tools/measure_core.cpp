@@ -7,7 +7,7 @@
 // 넷째 인자를 0 이상으로 주면 갑판을 층마다 그만큼만 남기고 미리 채워, 적은 차로 모든 층에 싣는 시간을 잰다.
 //
 // 내보내는 것
-//   core_cars.csv  차마다 공장, 나온 시각, 인계 자리 도착, 주차, 칸, 선적 시작(칸에서 들림), 갑판에 내려진 시각, 배, 갑판 높이
+//   core_cars.csv  차마다 공장, 나온 시각, 인계 자리 도착, 주차, 처음 선 칸, 선적 때 들린 칸, 선적 시작(칸에서 들림), 갑판에 내려진 시각, 배, 갑판 높이
 //   화면           공장별 이동 시간, 배·층별 싣는 시간과 간격, 옮겨 세움 횟수
 #include "TwinYard.h"
 
@@ -31,7 +31,7 @@ struct FCar
 {
 	int Source = 0;
 	double TOut = 0.0, THandover = -1.0, TParked = -1.0, TLoadStart = -1.0, TLoaded = -1.0, Z = 0.0;
-	int Slot = -1, Ship = -1;
+	int Slot = -1, Ship = -1, FirstSlot = -1;                // FirstSlot: 처음 주차한 칸 (옮겨 세우기 전)
 };
 
 static double Median(std::vector<double> V)
@@ -160,6 +160,7 @@ int main(int Argc, char** Argv)
 			{
 				Car.TParked = E.T;
 				Car.Slot = E.Slot;
+				Car.FirstSlot = E.Slot;
 			}
 			break;
 		case Twin::EYardEvent::LoadStart: Car.TLoadStart = E.T; Car.Slot = E.Slot >= 0 ? E.Slot : Car.Slot; break;
@@ -188,7 +189,7 @@ int main(int Argc, char** Argv)
 	}
 
 	// core_cars.csv
-	std::string Csv = "seq,factory,t_out,t_handover,t_parked,lot,slot,t_load_start,t_loaded,ship,deck_z\n";
+	std::string Csv = "seq,factory,t_out,t_handover,t_parked,lot,slot_parked,slot,t_load_start,t_loaded,ship,deck_z\n";
 	std::vector<long long> Seqs;
 	for (const auto& KV : Info)
 	{
@@ -201,7 +202,8 @@ int main(int Argc, char** Argv)
 		const FCar& C = Info[S];
 		const char* Lot = C.Slot >= 0 ? Log.Slots()[static_cast<size_t>(C.Slot)].Lot.c_str() : "";
 		const char* Id = C.Slot >= 0 ? Log.Slots()[static_cast<size_t>(C.Slot)].Id.c_str() : "";
-		std::snprintf(Line, sizeof(Line), "%lld,%s,%.1f,%.1f,%.1f,%s,%s,%.1f,%.1f,%s,%.2f\n", S, Flow.Source(C.Source).Id.c_str(), C.TOut, C.THandover, C.TParked, Lot, Id,
+		const char* First = C.FirstSlot >= 0 ? Log.Slots()[static_cast<size_t>(C.FirstSlot)].Id.c_str() : "";
+		std::snprintf(Line, sizeof(Line), "%lld,%s,%.1f,%.1f,%.1f,%s,%s,%s,%.1f,%.1f,%s,%.2f\n", S, Flow.Source(C.Source).Id.c_str(), C.TOut, C.THandover, C.TParked, Lot, First, Id,
 			C.TLoadStart, C.TLoaded, C.Ship >= 0 ? Flow.LoadShipId(C.Ship).c_str() : "", C.Z);
 		Csv += Line;
 	}
