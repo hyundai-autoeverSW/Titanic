@@ -44,7 +44,7 @@ cd backend/scorer
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest                                   :: 테스트 18개 (API 13, 간이 모형 5)
+pytest                                   :: 테스트 19개 (API 13, 간이 모형 6)
 uvicorn app.main:app --port 8001
 ```
 
