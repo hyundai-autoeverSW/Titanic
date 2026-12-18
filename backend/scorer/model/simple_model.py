@@ -125,7 +125,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     base = req["base_s"]
     y = req["yard"]
     events = req.get("events", [])
-    occ = {s["slot"]: s["vin"] for s in y.get("slots", [])}
+    occ = {s["slot"]: s["vin"] for s in y.get("slots", []) if s.get("state") != "empty"}
+    unknown = sorted(s for s in occ if s not in yard.slot)                 # 칸 목록에 없는 칸은 빼고 계산한다
+    for s in unknown:
+        del occ[s]
     veh = {v["vin"]: dict(v) for v in y.get("vehicles", [])}
     where = {vin: slot for slot, vin in occ.items()}
     closed = closed_slots(yard, events, y.get("closed_slots"))
@@ -135,7 +138,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
         s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"])), capacity=int(r["capacity"]), loaded=0))
         s.setdefault("load_start_s", int(float(r["load_start_s"])))
-    detail = {"closed_slots": len(closed), "robots": robots}
+    detail = {"closed_slots": len(closed), "robots": robots, "unknown_slots": unknown}
 
     # 3. 재배치 검사. Unreal 이 건너뛰는 조건과 같다 (api.md, backend.md)
     def fillable(slot):
