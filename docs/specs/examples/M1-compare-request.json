@@ -1,0 +1,62 @@
+{
+  "_note": "예시. 칸 이름과 값은 확정이 아니다. slots와 vehicles는 일부만 적었다",
+  "base_s": 21600,
+  "yard": {
+    "plan_ref": "production_plan.csv@PR3",
+    "next_seq": 1006,
+    "slots": [
+      {
+        "slot": "B3-117-1",
+        "state": "occupied",
+        "vin": "KMTGV9EA8TU001000"
+      },
+      {
+        "slot": "B3-117-2",
+        "state": "occupied",
+        "vin": "KMHR381A7TU001000"
+      },
+      {
+        "slot": "C2-14-1",
+        "state": "reserved",
+        "vin": "KMUHB81B8TU001127"
+      }
+    ],
+    "vehicles": [
+      {
+        "vin": "KMTGV9EA8TU001000",
+        "seq": 1,
+        "region": "미국",
+        "ship": "S1",
+        "state": "PARKED"
+      },
+      {
+        "vin": "KMHR381A7TU001000",
+        "seq": 5,
+        "region": "유럽",
+        "ship": "S2",
+        "state": "PARKED"
+      },
+      {
+        "vin": "KMUHB81B8TU001127",
+        "seq": 1001,
+        "region": "유럽",
+        "ship": "S2",
+        "state": "IN_TRANSIT"
+      }
+    ],
+    "robots": {
+      "B": 28,
+      "C": 16
+    }
+  },
+  "events": [
+    {
+      "type": "PRODUCTION_DELAY",
+      "target": "EV",
+      "amount": 0.5,
+      "start_s": 21600,
+      "duration_s": 14400,
+      "known_s": 21600
+    }
+  ]
+}
