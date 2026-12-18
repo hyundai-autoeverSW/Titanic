@@ -136,7 +136,7 @@ int main(int Argc, char** Argv)
 		Car.TOut = Out.T;
 	}
 	double End = Cars * Takt;
-	while (LoadAfter > 0 && Flow.NumQueued() > 0 && End < Cars * Takt + 400000.0)
+	while (LoadAfter > 0 && Flow.NumQueued() > 0 && End < Cars * Takt + 4000000.0)
 	{
 		End += 60.0;
 		Flow.PumpLoading(End, Events);
