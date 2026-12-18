@@ -1,6 +1,7 @@
 // 예시 JSON 으로 만든 HTML 과 CSV 를 확인한다.
 //   dashboard 예시: docs/dashboard/examples/order_result.json, actual.json (develop 에 있다)
 //   명세 예시: docs/specs/examples/M5-order-result.json, M6-actual.json (PR #4. 브랜치에 복사하지 않고 git 에서 읽는다)
+//   재배치와 칸 배정 CSV 는 docs/dashboard/api.md 의 "재배치 moves[] 와 칸 배정 assignments[]" 기준
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -38,6 +39,7 @@ const ACTUAL = dashboard('actual.json');
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const parseCsv = (csv) => csv.trimEnd().split('\n').map((l) => l.split(','));
+const withAssignments = (list) => { const o = clone(ORDER); o.jobs[2].assignments = list; return o; };
 
 // ---------------------------------------------------------------- 값 다듬기
 
@@ -137,17 +139,26 @@ test('CSV: comparison.csv 는 소문자와 밑줄 칸, 원래 단위의 값', ()
   for (const name of rows[0]) assert.match(name, /^[a-z][a-z0-9_]*$/);
 });
 
-test('CSV: parking_assignment.csv 는 docs/simulation.md 의 배치 결과 형식', () => {
-  const csv = buildReport(ORDER, ACTUAL).files['parking_assignment.csv'];
-  assert.equal(csv, 'seq,vin,slot\n,KMTGV9EA1TU005530,B3-120-7\n');
+test('CSV: 생산계획 수정은 api.md 의 assignments[].vin 또는 seq, slot (parking_assignment.csv 와 같은 내용)', () => {
+  const csv = (list) => buildReport(withAssignments(list), ACTUAL).files['assignments.csv'];
+  // dashboard 예시: vin 만 있다
+  assert.equal(buildReport(ORDER, ACTUAL).files['assignments.csv'], 'vin,slot\nKMTGV9EA1TU005530,B3-120-7\n');
+  // seq 만 있으면 seq,slot (docs/simulation.md 의 다른 제목)
+  assert.equal(csv([{ seq: 1006, slot: 'B4-012-8' }, { seq: 1007, slot: 'B4-013-8' }]), 'seq,slot\n1006,B4-012-8\n1007,B4-013-8\n');
+  // 섞여 있으면 둘 다 둔다. 둘 다 있는 차는 vin 을 쓴다
+  assert.equal(csv([{ vin: 'V1', seq: 1, slot: 'A1-001-1' }, { seq: 2, slot: 'A1-001-2' }]), 'vin,seq,slot\nV1,1,A1-001-1\n,2,A1-001-2\n');
+  assert.equal(csv([]), 'vin,slot\n');
 });
 
-test('CSV: moves.csv 는 parking_assignment 형식(vin, slot)에 from_slot, order 를 붙였다', () => {
-  const csv = buildReport(ORDER, ACTUAL).files['moves.csv'];
-  assert.equal(csv, 'vin,slot,from_slot,order\nKMTGV9EA7TU004821,A5-031-1,A4-012-3,1\nKMHKN81AXTU001133,A5-031-2,A4-012-4,2\n');
+test('CSV: 재배치 목록은 api.md 의 moves[] 그대로 order, vin, from_slot, to_slot, order 순서', () => {
+  assert.equal(buildReport(ORDER, ACTUAL).files['moves.csv'],
+    'order,vin,from_slot,to_slot\n1,KMTGV9EA7TU004821,A4-012-3,A5-031-1\n2,KMHKN81AXTU001133,A4-012-4,A5-031-2\n');
+  const order = clone(ORDER);
+  order.jobs[2].moves.reverse();                     // 받은 차례가 뒤섞여 있어도 order 순서로
+  assert.match(buildReport(order, ACTUAL).files['moves.csv'], /^order,vin,from_slot,to_slot\n1,KMTGV9EA7TU004821,/);
 });
 
-test('CSV: Unreal 의 배치 결과 읽기처럼 읽어도 된다 (열 이름으로 찾고, vin 이 비면 seq)', () => {
+test('CSV: 생산계획 수정 CSV 는 Unreal 의 배치 결과 읽기로 읽힌다 (열 이름으로 찾고, vin 이 비면 seq)', () => {
   // unreal/Source/Titanic/Core/TwinPlan.cpp 의 FSlotAssignment::Parse 와 같은 규칙
   const unrealRead = (csv) => {
     const [head, ...rows] = parseCsv(csv);
@@ -163,25 +174,46 @@ test('CSV: Unreal 의 배치 결과 읽기처럼 읽어도 된다 (열 이름으
       return [key, slot];
     });
   };
-  const { files } = buildReport(ORDER, ACTUAL);
-  assert.deepEqual(unrealRead(files['parking_assignment.csv']), [['KMTGV9EA1TU005530', 'B3-120-7']]);
-  assert.deepEqual(unrealRead(files['moves.csv']), [['KMTGV9EA7TU004821', 'A5-031-1'], ['KMHKN81AXTU001133', 'A5-031-2']]);
+  assert.deepEqual(unrealRead(buildReport(ORDER, ACTUAL).files['assignments.csv']), [['KMTGV9EA1TU005530', 'B3-120-7']]);
+  const mixed = withAssignments([{ vin: 'V1', slot: 'A1-001-1' }, { seq: 2, slot: 'A1-001-2' }]);
+  assert.deepEqual(unrealRead(buildReport(mixed, ACTUAL).files['assignments.csv']), [['V1', 'A1-001-1'], ['2', 'A1-001-2']]);
 });
 
 test('CSV: 쉼표나 따옴표가 든 값은 따옴표로 감싼다', () => {
   const order = clone(ORDER);
   order.jobs[2].moves[0].vin = 'A,"B"';
-  assert.match(buildReport(order, ACTUAL).files['moves.csv'], /^"A,""B""",A5-031-1/m);
+  assert.match(buildReport(order, ACTUAL).files['moves.csv'], /^1,"A,""B""",A4-012-3/m);
 });
 
-// ---------------------------------------------------------------- 모자란 입력
+// ---------------------------------------------------------------- 실제값 기록 전, 모자란 입력
 
-test('실제값이 아직 없으면 추천 단계로 그리고 실제값 칸을 비운다', () => {
-  const { html, files, model } = buildReport(ORDER, null);
-  assert.equal(model.level, 'MEDIUM');
-  assert.match(text(html), /실제값이 아직 없습니다/);
-  const load = parseCsv(files['comparison.csv']).find((r) => r[0] === 'load_time_s');
-  assert.deepEqual(load.slice(2), ['47270', '38630', '', '', '']);
+test('실제값은 결과 조회 응답의 actual 칸에서도 읽는다 (지우 님 안내: GET /api/orders/{order_id} 에 actual)', () => {
+  const embedded = { ...clone(ORDER), actual: clone(ACTUAL) };
+  assert.deepEqual(buildReport(embedded).model, buildReport(ORDER, ACTUAL).model);
+  // 두 번째 인자가 있으면 그것이 먼저다
+  assert.equal(buildReport({ ...clone(ORDER), actual: null }, ACTUAL).model.actual.moved, 212);
+});
+
+test('actual 이 null 이면 "실제값 기록 전"으로 그리고, 화면은 그대로 나온다', () => {
+  for (const order of [{ ...clone(ORDER), actual: null }, clone(ORDER)]) {     // null, 칸이 아예 없음
+    const { html, files, model } = buildReport(order);
+    const t = text(html);
+    assert.equal(model.actual, null);
+    assert.equal(model.level, 'MEDIUM');                                         // 추천 단계로 그린다
+    assert.match(t, /실제값 기록 전/);
+    assert.deepEqual(headlineCards(model).map((c) => [c.label, c.value, c.sub]), [
+      ['단축 시간', '기록 전', '예측 2시간 24분'],
+      ['S1 출항', '기록 전', '무대응 시 2시간 10분 지연'],
+      ['재배치 차량', '기록 전', '예측 214대'],
+    ]);
+    const rows = comparisonRows(model);
+    assert.equal(rows.length, 7);
+    assert.ok(rows.every((r) => r.values[2].text === '기록 전' && r.error === '-' && r.vsNone === '-'));
+    assert.match(t, /재배치 목록 2대/);                                          // 예측 목록은 그대로 보인다
+    const load = parseCsv(files['comparison.csv']).find((r) => r[0] === 'load_time_s');
+    assert.deepEqual(load.slice(2), ['47270', '38630', '', '', '']);
+    assert.doesNotMatch(html, /undefined|NaN|null/);
+  }
 });
 
 test('고른 단계의 계산이 실패했으면 그렇게 적고 목록은 비운다', () => {
@@ -190,7 +222,7 @@ test('고른 단계의 계산이 실패했으면 그렇게 적고 목록은 비�
   assert.match(t, /선택한 대응안의 계산이 실패했습니다 \(TIMEOUT\)/);
   assert.match(t, /선택한 대응안 많이 바꿈/);
   assert.match(t, /재배치 목록 0대 순서 VIN 지금 칸 옮길 칸 없음/);
-  assert.equal(files['moves.csv'], 'vin,slot,from_slot,order\n');
+  assert.equal(files['moves.csv'], 'order,vin,from_slot,to_slot\n');
 });
 
 test('무대응을 고르면 예측값은 무대응의 값이다', () => {
@@ -221,7 +253,7 @@ test('명세 예시 M5, M6 으로도 만든다 (제안 칸 ships, amr_* 가 없�
     ['AMR 이동 거리', '-', '-', '-', '-', '-'],
   ]);
   assert.match(text(html), /선박 출항 -/);
-  assert.equal(files['parking_assignment.csv'], 'seq,vin,slot\n1006,,B4-12-8\n1007,,B4-13-8\n');
-  assert.equal(files['moves.csv'], 'vin,slot,from_slot,order\nKMHR381A7TU001000,B5-40-8,B3-117-2,1\n');
+  assert.equal(files['assignments.csv'], 'seq,slot\n1006,B4-12-8\n1007,B4-13-8\n');
+  assert.equal(files['moves.csv'], 'order,vin,from_slot,to_slot\n1,KMHR381A7TU001000,B3-117-2,B5-40-8\n');
   assert.ok(!parseCsv(files['comparison.csv']).some((r) => r[0] === 'amr_work_s'), '모든 값이 없는 지표는 줄을 넣지 않는다');
 });

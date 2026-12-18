@@ -1,13 +1,13 @@
 {
   "name": "result-report",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "결과 보고서 (명세 S-07): 결과 조회 응답(M5)과 실제값(M6)으로 HTML 한 장과 CSV 를 만든다",
+  "description": "결과 보고서 (명세 S-07): 서버의 JSON 으로 브라우저에서 HTML 과 CSV 를 만드는 정적 페이지",
   "type": "module",
   "exports": "./src/report.js",
-  "bin": { "result-report": "./cli.mjs" },
   "engines": { "node": ">=18" },
   "scripts": {
+    "serve": "node serve.mjs 8000",
     "test": "node --test",
     "example": "node cli.mjs ../../docs/dashboard/examples/order_result.json ../../docs/dashboard/examples/actual.json --out out"
   }

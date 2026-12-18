@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // 결과 보고서 파일 만들기.
 //   node cli.mjs <order_result.json> [actual.json] [--out 폴더]
-// 폴더(기본 ./out)에 report.html, comparison.csv, parking_assignment.csv, moves.csv 를 쓴다.
+// 폴더(기본 ./out)에 report.html, comparison.csv, assignments.csv, moves.csv 를 쓴다.
+// 보고서 화면은 index.html(브라우저)이고, 이 CLI 는 같은 모듈로 파일을 만들어 보는 도구다.
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -26,7 +27,7 @@ export async function main(argv) {
   }
   try {
     const orderResult = await readJson(args[0]);
-    const actual = args[1] ? await readJson(args[1]) : null;
+    const actual = args[1] ? await readJson(args[1]) : undefined;   // 없으면 결과 조회 응답의 actual 칸
     const { html, files } = buildReport(orderResult, actual, { generatedAt: new Date().toISOString() });
     const dir = resolve(out);
     await mkdir(dir, { recursive: true });

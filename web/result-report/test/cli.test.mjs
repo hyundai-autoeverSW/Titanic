@@ -15,11 +15,23 @@ test('CLI: 예시 JSON 으로 HTML 한 장과 CSV 셋을 쓴다', async () => {
   try {
     const code = await main([join(EXAMPLES, 'order_result.json'), join(EXAMPLES, 'actual.json'), '--out', out]);
     assert.equal(code, 0);
-    assert.deepEqual(readdirSync(out).sort(), ['comparison.csv', 'moves.csv', 'parking_assignment.csv', 'report.html']);
+    assert.deepEqual(readdirSync(out).sort(), ['assignments.csv', 'comparison.csv', 'moves.csv', 'report.html']);
     assert.match(readFileSync(join(out, 'report.html'), 'utf8'), /결과 요약/);
-    assert.match(readFileSync(join(out, 'moves.csv'), 'utf8'), /^vin,slot,from_slot,order\n/);
+    assert.match(readFileSync(join(out, 'moves.csv'), 'utf8'), /^order,vin,from_slot,to_slot\n/);
   } finally {
     rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('CLI: 실제값 파일이 없으면 결과 조회 응답의 actual 칸을 쓴다', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'result-report-'));
+  try {
+    const order = JSON.parse(readFileSync(join(EXAMPLES, 'order_result.json'), 'utf8'));
+    writeFileSync(join(dir, 'order.json'), JSON.stringify({ ...order, actual: null }));
+    assert.equal(await main([join(dir, 'order.json'), '--out', join(dir, 'out')]), 0);
+    assert.match(readFileSync(join(dir, 'out', 'report.html'), 'utf8'), /실제값 기록 전/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

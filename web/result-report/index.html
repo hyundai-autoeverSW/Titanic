@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>결과 보고서</title>
+<style id="report-style"></style>
+<style>
+.toolbar{max-width:1420px;margin:0 auto 12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.toolbar button{font:inherit;font-size:13px;color:#E6EBF2;background:none;border:1px solid rgba(255,255,255,.4);border-radius:2px;padding:7px 14px;cursor:pointer}
+.toolbar button:hover{border-color:#FFB300;background:rgba(255,179,0,.25)}
+@media print{.toolbar{display:none}}
+</style>
+</head>
+<body data-state="loading">
+<div class="toolbar" id="toolbar" hidden></div>
+<main id="report"><div class="sheet"><h1>결과 보고서</h1><p class="note mut">불러오는 중</p></div></main>
+<noscript>이 페이지는 JavaScript 로 보고서를 만듭니다.</noscript>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

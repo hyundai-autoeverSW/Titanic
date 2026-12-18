@@ -15,6 +15,7 @@ export const SUMMARY_FIELDS = [
 ];
 
 const MINUS = '\u2212';
+export const BEFORE_ACTUAL = '실제값 기록 전';
 
 export class ReportError extends Error {
   constructor(message) {
@@ -91,9 +92,10 @@ function summaryOf(job) {
 
 /**
  * 보고서에 쓸 값만 모은다. 다른 화면(React 등)에서 이 결과로 직접 그려도 된다.
- * actual 이 없으면(아직 끝까지 돌리지 않음) 고른 단계는 추천 단계로 하고 실제값은 비운다.
+ * 실제값은 두 번째 인자로 주거나, 결과 조회 응답의 `actual` 칸(지우 님 안내: level, summary, 기록 전에는 null)에서 읽는다.
+ * 실제값이 없으면(기록 전) 고른 단계는 추천 단계로 하고 실제값은 비운다.
  */
-export function reportModel(orderResult, actual = null) {
+export function reportModel(orderResult, actualArg = undefined) {
   if (!orderResult || typeof orderResult !== 'object' || !Array.isArray(orderResult.jobs)) {
     throw new ReportError('결과 조회 응답에 jobs 목록이 없습니다.');
   }
@@ -102,6 +104,7 @@ export function reportModel(orderResult, actual = null) {
       throw new ReportError(`jobs 의 level 은 ${LEVELS.join(', ')} 가운데 하나여야 합니다: ${j && j.level}`);
     }
   }
+  const actual = actualArg !== undefined ? actualArg : (orderResult.actual ?? null);
   if (actual && !LEVELS.includes(actual.level)) {
     throw new ReportError(`실제값의 level 은 ${LEVELS.join(', ')} 가운데 하나여야 합니다: ${actual.level}`);
   }
@@ -121,7 +124,8 @@ export function reportModel(orderResult, actual = null) {
     actual: actual && actual.summary ? actual.summary : null,
     assignments: chosen && Array.isArray(chosen.assignments) ? chosen.assignments : [],
     moves: chosen && Array.isArray(chosen.moves)
-      ? [...chosen.moves].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [],
+      ? chosen.moves.map((m, i) => [m, i]).sort((a, b) => (a[0].order ?? 0) - (b[0].order ?? 0) || a[1] - b[1]).map(([m]) => m)
+      : [],
   };
 }
 
@@ -188,6 +192,13 @@ export function comparisonRows(model) {
       vsNone: fmtDiff(diff(a, n)),
     });
   }
+  if (!actual) {
+    for (const r of rows) {
+      r.values[2] = { text: '기록 전', cls: 'mut' };
+      r.error = '-';
+      r.vsNone = '-';
+    }
+  }
   return rows;
 }
 
@@ -200,7 +211,7 @@ export function headlineCards(model) {
   const savedPredicted = diff(lt(none), lt(predicted));
   cards.push({
     label: '단축 시간',
-    value: isNum(savedActual) ? `${savedActual < 0 ? MINUS : ''}${formatDuration(savedActual)}` : '-',
+    value: !actual ? '기록 전' : isNum(savedActual) ? `${savedActual < 0 ? MINUS : ''}${formatDuration(savedActual)}` : '-',
     sub: isNum(savedPredicted) ? `예측 ${savedPredicted < 0 ? MINUS : ''}${formatDuration(savedPredicted)}` : '',
   });
   const ships = shipsOf(model);
@@ -213,13 +224,14 @@ export function headlineCards(model) {
       const late = isNum(n.expected_s) && isNum(n.planned_s) ? n.expected_s - n.planned_s : null;
       sub = n.on_time ? '무대응 시 정시 출항' : `무대응 시 ${isNum(late) && late > 0 ? `${formatDuration(late)} ` : ''}지연`;
     }
-    cards.push({ label: `${focus.ship} 출항`, value: a ? (a.on_time ? '정시 출항' : '지연 출항') : '-', sub });
+    const value = !actual ? '기록 전' : a ? (a.on_time ? '정시 출항' : '지연 출항') : '-';
+    cards.push({ label: `${focus.ship} 출항`, value, sub });
   } else {
-    cards.push({ label: '선박 출항', value: '-', sub: '' });
+    cards.push({ label: '선박 출항', value: actual ? '-' : '기록 전', sub: '' });
   }
   const movedA = field(actual, 'moved');
   const movedP = field(predicted, 'moved');
-  cards.push({ label: '재배치 차량', value: count(movedA, '대'), sub: isNum(movedP) ? `예측 ${count(movedP, '대')}` : '' });
+  cards.push({ label: '재배치 차량', value: actual ? count(movedA, '대') : '기록 전', sub: isNum(movedP) ? `예측 ${count(movedP, '대')}` : '' });
   return cards;
 }
 
@@ -260,24 +272,27 @@ export function comparisonCsv(model) {
 }
 
 /**
- * 생산계획 수정(assignments). docs/simulation.md 의 parking_assignment.csv 형식(`seq,slot` 또는 `vin,slot`)이다.
- * 두 열을 다 두고, Unreal 은 vin 이 있으면 vin 으로, 비었으면 seq 로 차를 찾는다.
+ * 생산계획 수정(칸 배정, assignments). docs/dashboard/api.md 의 `assignments[].vin 또는 seq, slot` 이고,
+ * docs/simulation.md 의 parking_assignment.csv 와 같은 내용이다 (제목 `vin,slot` 또는 `seq,slot`).
+ * 모두 vin 이 있으면 `vin,slot`, 모두 seq 만 있으면 `seq,slot`, 섞여 있으면 `vin,seq,slot` 이다.
+ * 마지막 경우도 Unreal 은 읽는다 (vin 이 있으면 vin 으로, 비었으면 seq 로 찾는다).
  */
 export function assignmentsCsv(model) {
-  return toCsv(['seq', 'vin', 'slot'], model.assignments.map((a) => [a.seq ?? null, a.vin ?? null, a.slot]));
+  const list = model.assignments;
+  const hasVin = (a) => a.vin !== undefined && a.vin !== null && a.vin !== '';
+  if (list.every(hasVin)) return toCsv(['vin', 'slot'], list.map((a) => [a.vin, a.slot]));
+  if (!list.some(hasVin)) return toCsv(['seq', 'slot'], list.map((a) => [a.seq ?? null, a.slot]));
+  return toCsv(['vin', 'seq', 'slot'], list.map((a) => [hasVin(a) ? a.vin : null, a.seq ?? null, a.slot]));
 }
 
-/**
- * 재배치 목록(moves). parking_assignment.csv 형식의 `vin,slot` 에 `from_slot`, `order` 를 붙였다.
- * slot 은 옮길 칸(명세의 to_slot)이다. Unreal 의 CSV 읽기는 열을 이름으로 찾으므로 붙인 열이 있어도 읽힌다.
- */
+/** 재배치 목록(moves). docs/dashboard/api.md 의 `moves[]` 그대로 `order,vin,from_slot,to_slot`, order 순서 */
 export function movesCsv(model) {
-  return toCsv(['vin', 'slot', 'from_slot', 'order'], model.moves.map((m) => [m.vin, m.to_slot, m.from_slot, m.order]));
+  return toCsv(['order', 'vin', 'from_slot', 'to_slot'], model.moves.map((m) => [m.order, m.vin, m.from_slot, m.to_slot]));
 }
 
 // ---------------------------------------------------------------- HTML
 
-const STYLE = `
+export const REPORT_STYLE = `
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:#06080B;color:#E6EBF2;font-family:Pretendard,"Malgun Gothic",sans-serif;font-size:14px;
  font-feature-settings:"tnum";padding:32px 0}
@@ -312,7 +327,8 @@ function valueTd(v, extra) {
   return td(v.text, cls);
 }
 
-export function renderHtml(model, { generatedAt = null } = {}) {
+/** 보고서 본문(`<div class="sheet">`). 페이지에 끼워 넣을 때 쓰고, 스타일은 REPORT_STYLE 이다 */
+export function renderSheet(model, { generatedAt = null } = {}) {
   const levelName = model.level ? LEVEL_NAMES[model.level] : '-';
   const meta = [
     model.orderId ? `요청 <b>${escapeHtml(model.orderId)}</b>` : '',
@@ -328,7 +344,7 @@ export function renderHtml(model, { generatedAt = null } = {}) {
   } else if (model.level && !model.predicted) {
     notes.push('<p class="note mut">선택한 대응안의 예측값이 아직 없습니다.</p>');
   }
-  if (!model.actual) notes.push('<p class="note mut">실제값이 아직 없습니다.</p>');
+  if (!model.actual) notes.push(`<p class="note mut">${BEFORE_ACTUAL}</p>`);
   if (!model.none) notes.push('<p class="note mut">무대응의 예측값이 없습니다.</p>');
 
   const cards = headlineCards(model).map((c) => `<div class="card"><div class="k">${escapeHtml(c.label)}</div>`
@@ -341,12 +357,7 @@ export function renderHtml(model, { generatedAt = null } = {}) {
   const moveRows = model.moves.map((m) => `<tr>${td(m.order)}${td(m.vin)}${td(m.from_slot)}${td(m.to_slot)}</tr>`).join('');
   const empty = (n) => `<tr><td class="mut" colspan="${n}">없음</td></tr>`;
 
-  return `<!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>결과 보고서${model.orderId ? ` · ${escapeHtml(model.orderId)}` : ''}</title>
-<style>${STYLE}</style></head><body>
-<div class="sheet">
+  return `<div class="sheet">
 <div class="head"><h1>결과 보고서</h1><div class="mut meta">${meta}</div></div>
 ${notes.join('\n')}
 <h2>결과 요약</h2>
@@ -359,27 +370,42 @@ ${notes.join('\n')}
 <h2>재배치 목록 <span class="mut meta">${model.moves.length.toLocaleString('ko-KR')}대</span></h2>
 <table class="list moves"><thead><tr><th>순서</th><th>VIN</th><th>지금 칸</th><th>옮길 칸</th></tr></thead>
 <tbody>${moveRows || empty(4)}</tbody></table>
-<p class="foot mut">CSV: comparison.csv, parking_assignment.csv, moves.csv${generatedAt ? ` · 만든 시각 ${escapeHtml(generatedAt)}` : ''}</p>
-</div></body></html>
+<p class="foot mut">CSV: comparison.csv, assignments.csv, moves.csv${generatedAt ? ` · 만든 시각 ${escapeHtml(generatedAt)}` : ''}</p>
+</div>`;
+}
+
+/** 내려받기용 HTML 한 장. 스타일을 안에 담고 밖의 파일이나 스크립트는 쓰지 않는다 */
+export function renderHtml(model, options = {}) {
+  return `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(reportTitle(model))}</title>
+<style>${REPORT_STYLE}</style></head><body>
+${renderSheet(model, options)}
+</body></html>
 `;
+}
+
+export function reportTitle(model) {
+  return `결과 보고서${model.orderId ? ` · ${model.orderId}` : ''}`;
 }
 
 // ---------------------------------------------------------------- 한 번에
 
 /**
  * @param {object} orderResult 결과 조회 응답 (M5)
- * @param {object|null} actual 실제값 (M6). 없으면 실제값 칸을 비운다
+ * @param {object|null} [actual] 실제값 (level, summary). 주지 않으면 orderResult.actual 을 쓰고, null 이면 기록 전이다
  * @param {{generatedAt?: string}} options generatedAt 은 꼬리말에 적을 만든 시각 (같은 입력에 같은 결과를 내려고 밖에서 받는다)
  * @returns {{model: object, html: string, files: Record<string, string>}}
  */
-export function buildReport(orderResult, actual = null, options = {}) {
+export function buildReport(orderResult, actual = undefined, options = {}) {
   const model = reportModel(orderResult, actual);
   return {
     model,
     html: renderHtml(model, options),
     files: {
       'comparison.csv': comparisonCsv(model),
-      'parking_assignment.csv': assignmentsCsv(model),
+      'assignments.csv': assignmentsCsv(model),
       'moves.csv': movesCsv(model),
     },
   };
