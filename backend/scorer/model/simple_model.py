@@ -29,10 +29,13 @@ PARAMS = dict(
     road={("A", "S1"): 240.0, ("A", "S2"): 370.0, ("B", "S1"): 240.0, ("B", "S2"): 370.0,
           ("C", "S1"): 430.0, ("C", "S2"): 700.0},                                # 선적 도로 입구에서 배까지 (simulation.md)
     hub_of_lot={"A": "B", "B": "B", "C": "C"},
-    # 배 안 층: 채우는 차례대로 (이름, 자리, 같은 배 간격 초, 한 대에 더 걸리는 초). 간격과 더 걸리는 시간은 코어로 잰 값
-    deck=[("1.7", 156, 30, 0), ("6.7", 144, 250, 60), ("9.2", 144, 310, 100), ("11.7", 144, 475, 150),
-          ("14.2", 144, 494, 110), ("16.7", 144, 650, 250), ("19.2", 144, 880, 450), ("21.7", 144, 950, 500),
-          ("-3.3", 144, 510, 250), ("-0.8", 144, 585, 300)],
+    # 배 안 층: 채우는 차례대로 (이름, 자리, 같은 배 간격 초, 한 대에 더 걸리는 초).
+    # 재원이 경사로 규칙을 푼 코어(feat/dashboard-hud 9da9429)로 잰 값. 고치기 전(배마다 경사로에 한 조)의 값은 MODEL.md
+    deck=[("1.7", 156, 30, 0), ("6.7", 144, 17, 20), ("9.2", 144, 17, 60), ("11.7", 144, 16, 100),
+          ("14.2", 144, 15, 150), ("16.7", 144, 15, 170), ("19.2", 144, 17, 220), ("21.7", 144, 17, 240),
+          ("-3.3", 144, 17, 150), ("-0.8", 144, 17, 50)],
+    # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계. 코어 두 실행에 맞추고 세 번째 실행으로 검증 (MODEL.md)
+    loaders={"B": 7, "C": 5},
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
@@ -134,13 +137,14 @@ def reserve(n, every):
     return max(floor, min(n - 1, math.ceil(PARAMS["t_park_mean"] / max(every, 1.0) * 1.5)))
 
 
-def finish(start, work, hub, robots, fault_list, every):
+def finish(start, work, hub, robots, fault_list, every, cap=None):
     """work(로봇 초)만큼의 일을, 시각에 따라 바뀌는 선적 조 수로 끝내는 시각."""
     cuts = sorted({t for _, a, b in fault_list for t in (a, b) if t > start} | {FOREVER})
     t, left = start, work
     for nxt in cuts:
         n = robots_at(robots, fault_list, hub, t)
         k = max(1, n - reserve(n, every))
+        k = min(k, cap) if cap else k                 # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계 (MODEL.md)
         if left <= k * (nxt - t):
             return t + left / k
         left -= k * (nxt - t)
@@ -362,7 +366,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         for (hub, r), t in reloc_time.items():
             if r == rank:
                 hub_work[hub] = hub_work.get(hub, 0.0) + t * p["k_reloc"]
-        hub_time = {h: finish(clock, w, h, robots, fault_list, every.get(h, 0.0)) - clock for h, w in hub_work.items()}
+        hub_time = {h: finish(clock, w, h, robots, fault_list, every.get(h, 0.0), p.get("loaders", {}).get(h)) - clock
+                    for h, w in hub_work.items()}
         span = max(list(hub_time.values()) + list(ramp.values()) + [waits])
         phases.append(dict(rank=rank, start_s=round(clock), hub_s={h: round(t) for h, t in hub_time.items()},
                            ramp_s={s: round(t) for s, t in ramp.items()}, wait_s=round(waits)))

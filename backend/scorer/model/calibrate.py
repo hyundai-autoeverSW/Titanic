@@ -18,7 +18,7 @@ REGION = ["미국", "유럽", "중동"]
 
 
 def main():
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else M.DATA / "measure" / "core_cars_base.csv"
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else M.DATA / "measure" / "ramp_9da9429" / "core_cars_base.csv"
     load_after = int(sys.argv[2]) if len(sys.argv) > 2 else 300
     core_reloc = int(sys.argv[3]) if len(sys.argv) > 3 else 285
     rows = M.read_csv(path)
