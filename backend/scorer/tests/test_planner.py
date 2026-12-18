@@ -67,13 +67,15 @@ def test_rules(yard, demo, level):
 
 
 def test_levels_grow(yard, demo):
-    """SMALL ⊆ MEDIUM ⊆ LARGE. 막힌 구역의 차는 MEDIUM 부터 모두 나간다."""
+    """SMALL ⊆ MEDIUM ⊆ LARGE. MEDIUM 은 선적 기간에 갇힐 차를 모두 뺀다 (v2)."""
     moved = {lv: {m["vin"] for m in planner.propose(request(demo, lv), yard)[0]} for lv in LEVELS}
     assert moved["SMALL"] <= moved["MEDIUM"] <= moved["LARGE"]
     req = request(demo, "MEDIUM")
-    closed = planner.closed_slots(req, yard)
-    inside = {s["vin"] for s in req["yard"]["slots"] if s["slot"] in closed}
-    assert inside <= moved["MEDIUM"]
+    tr, windows = planner.traps(req, yard), planner.ship_windows(req)
+    vehicle = {v["vin"]: v for v in req["yard"]["vehicles"]}
+    stuck = {s["vin"] for s in req["yard"]["slots"]
+             if s.get("vin") and planner.trapped(s["slot"], vehicle[s["vin"]].get("ship"), tr, windows)}
+    assert stuck and stuck <= moved["MEDIUM"]
 
 
 def test_no_worse_than_none(yard, demo):
@@ -143,3 +145,46 @@ def test_closure_starting_now(yard, demo, level):
     assert all(m["from_slot"] not in closed for m in moves)
     summary, _ = M.evaluate(copy.deepcopy(req), None, moves, assignments, yard=yard)
     assert summary["blocked"] == 0
+
+
+def summary_of(req, yard, moves=None, assignments=None):
+    plan = M.read_csv(DEMO / "production_plan.csv")
+    if moves is None:
+        moves, assignments = planner.propose(req, yard)
+    return M.evaluate(copy.deepcopy(req), plan, moves, assignments, yard=yard)[0]
+
+
+def key(summary):
+    return sum(1 for x in summary["ships"] if not x["on_time"]), summary["load_time_s"]
+
+
+def test_no_move_when_closure_ends_before_loading(yard, demo):
+    """막힘이 선적 시작 전에 끝나면 선적 때 그대로 꺼낼 수 있으므로 옮기지도 배정하지도 않는다."""
+    state, _ = demo
+    y = copy.deepcopy(state["yard"])
+    for s in y["ships"]:
+        s["load_start_s"] = 100000
+    ev = dict(type="ZONE_CLOSED", target="A4", amount=1, start_s=36000, duration_s=3600)
+    for level in LEVELS:
+        assert planner.propose(dict(level=level, base_s=state["base_s"], yard=y, events=[ev]), yard) == ([], [])
+
+
+def test_demo_not_worse_than_none(yard, demo):
+    """시연 데이터에서 어느 단계도 무대응보다 늦는 배가 많거나 선적이 길지 않다."""
+    none = key(summary_of(request(demo, "NONE"), yard))
+    for level in LEVELS:
+        assert key(summary_of(request(demo, level), yard)) <= none, level
+
+
+def test_medium_frees_cars_trapped_until_end(yard, demo):
+    """폐쇄가 끝까지 가면 무대응은 갇힌 차를 영영 못 싣는다. MEDIUM 은 미리 빼고 새 차를 다른 칸에 세워 다 싣는다."""
+    req = request(demo, "MEDIUM")
+    req["events"] = [dict(req["events"][0], duration_s=None)]
+    none = summary_of(req, yard, [], [])
+    medium = summary_of(req, yard)
+    assert none["load_time_s"] > 10 ** 9
+    assert medium["load_time_s"] < 10 ** 9 and medium["blocked"] == 0
+
+
+def test_large_not_worse_than_medium(yard, demo):
+    assert key(summary_of(request(demo, "LARGE"), yard)) <= key(summary_of(request(demo, "MEDIUM"), yard))

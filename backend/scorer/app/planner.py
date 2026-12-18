@@ -1,4 +1,4 @@
-"""대응안 생성 (C-01, 연창). v0: Unreal 가짜 응답 규칙(docs/dashboard/backend.md)을 그대로 옮긴 것.
+"""대응안 생성 (C-01, 연창). v2: 갇힐 차만 미리 빼고, 빼낸 자리에 새 차가 서지 않게 칸을 배정한다.
 
 계산 서버는 단계마다 이 함수로 재배치 목록을 받고, 간이 모형(model/simple_model.py, C-02)으로 그 결과를 어림한다.
 
@@ -9,26 +9,37 @@
 - moves: [{"vin", "from_slot", "to_slot", "order"}]  이미 서 있는 차를 옮긴다 (명세 6.3)
 - assignments: [{"vin" 또는 "seq", "slot"}]          아직 주차하지 않은 차가 설 칸 (명세 6.3)
 
-단계 (ZONE_CLOSED 일 때. 막히는 칸은 간이 모형의 closures 와 같다):
-- SMALL : 막히는 칸에 선 차 가운데 가장 먼저 떠나는 배에 실을 차
-- MEDIUM: 막히는 칸에 선 차 모두. 막히는 칸에 오는 중(reserved)인 차는 assignments 로 다른 칸을 준다
-- LARGE : MEDIUM 에 더해, 같은 주차장 다른 구역에서 선적 때 앞을 막을 차(간이 모형이 옮겨 세움으로 셀 차)
-- AMR_FAULT, DELIVERY_DELAY 는 v0 에서 옮기는 차가 없다 (가짜 응답과 같음)
-- 막히는 칸은 간이 모형의 closures 로 구한다(yard.closed_slots 범위 모양과 ZONE_CLOSED).
-  기준 시각에 이미 막힌 칸의 차는 꺼낼 수 없으므로 옮기지 않는다. 폐쇄가 지금 시작되면 SMALL, MEDIUM 은 옮길 차가 없다
+갇힘: 차가 선 칸이 막히는 기간이 그 차의 배 선적 기간(선적 시작 ~ 출항 load_cutoff_h 시간 전)과 겹치면 갇힌다.
+막히는 칸은 간이 모형의 closures(yard.closed_slots 범위 모양과 ZONE_CLOSED)로 구한다.
+막힘이 선적 전에 끝나면 차는 선적 때 그대로 꺼낼 수 있으므로 옮기지 않는다 (옮기면 로봇 시간만 든다).
+
+단계 (v2):
+- SMALL : 갇힐 차 가운데 가장 먼저 떠나는 배의 차를 미리 뺀다. 그 배의 차가 폐쇄 전에 갇힐 칸에 서지 않게 칸을 배정한다
+- MEDIUM: 갇힐 차 모두를 미리 빼고, 폐쇄 전에 들어오는 차 모두가 갇힐 칸에 서지 않게 배정한다.
+          막힐 칸에 오는 중(reserved)인 차도 다른 칸을 준다
+- LARGE : MEDIUM 에 더해, 같은 주차장에서 선적 때 앞을 막을 차를 미리 옮긴다.
+          단 간이 모형으로 돌려 늦는 배 수와 선적 시간이 MEDIUM 보다 나아지는 묶음만 남긴다
+- 기준 시각에 이미 막힌 칸의 차는 꺼낼 수 없다(closed_retrievable 거짓, 재원과 정함). 그 차는 옮기지 않는다
+- AMR_FAULT, DELIVERY_DELAY 는 아직 옮기는 차가 없다
 
 재배치가 지키는 조건 (api.md "재배치가 지켜야 할 조건", 간이 모형의 검사와 같음):
 - 같은 주차장 안에서만 옮긴다
 - 통로 쪽에 차가 있으면 그 차를 먼저 옮긴다 (작은 order). 오는 중인 차가 막고 있으면 그 차는 옮기지 않는다
-- 받는 칸은 비어 있고, 막히지 않았고, 안쪽 칸이 모두 찼다
+- 받는 칸은 비어 있고, 언제든 막히지 않고, 안쪽 칸이 모두 찼다
 - 받는 칸은 아직 비울 차가 남은 줄에는 두지 않는다 (다시 막지 않게)
 
-받는 칸 고르기 (v1): 같은 줄 안쪽에 더 먼저 실릴 지역의 차가 있으면 옮긴 차가 그 앞을 막아 선적 때 옮겨 세움이 는다.
-그래서 새로 막는 차 수가 가장 적은 칸을, 같으면 기본 채움 차례가 빠른 칸을 고른다.
+받는 칸 고르기: 같은 줄 안쪽의 더 먼저 실릴 차를 새로 막는 수가 가장 적은 칸, 같으면 그 차를 배에 싣는 일 시간
+(simple_model.job_time, 출구까지 거리)이 가장 짧은 칸.
+
+배정(assignments)은 간이 모형이 앞으로 나올 차를 세우는 방식(출고 시각 + 이동 시간 차례, 기본 채움 차례)을 그대로 따라 하며,
+기본 칸이 그 차를 가둘 칸일 때만 다른 칸을 준다. 생산계획서는 main.py 와 같이 yard.plan_ref 로 PLAN_DIR(없으면 data/demo)에서 찾는다.
 """
 from __future__ import annotations
 
+import copy
+import os
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "model"))
@@ -36,6 +47,37 @@ import simple_model  # noqa: E402  (RANK, NOT_TARGET, relocations_in 를 간이 
 
 RANK = simple_model.RANK
 NOT_TARGET = simple_model.NOT_TARGET
+P = simple_model.PARAMS
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@lru_cache(maxsize=8)
+def _read_plan(plan_ref: str):
+    if not plan_ref:
+        return None
+    path = Path(os.environ.get("PLAN_DIR", ROOT / "data" / "demo")) / Path(plan_ref).name
+    return simple_model.read_csv(path) if path.exists() else None
+
+
+def get_plan(req: dict) -> list[dict] | None:
+    """yard.plan_ref 로 생산계획서를 읽는다 (main.get_plan 과 같은 곳). 없으면 None"""
+    return _read_plan(req["yard"].get("plan_ref") or "")
+
+
+@lru_cache(maxsize=1)
+def _sailing() -> dict:
+    return {r["ship"]: r for r in simple_model.read_csv(simple_model.SAILING)} if simple_model.SAILING.exists() else {}
+
+
+def ship_windows(req: dict) -> dict[str, tuple[float, float]]:
+    """배마다 (선적 시작, 선적 마감). 간이 모형과 같이 yard.ships 에 load_start_s 가 없으면 운항 계획에서 채운다."""
+    base = req.get("base_s", 0)
+    ships = {s["ship"]: dict(s) for s in req["yard"].get("ships") or []}
+    for k, r in _sailing().items():
+        s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"]))))
+        s.setdefault("load_start_s", int(float(r["load_start_s"])))
+    return {k: (max(base, s.get("load_start_s", base)), s["departure_s"] - P["load_cutoff_h"] * 3600)
+            for k, s in ships.items()}
 
 
 def _closures(req: dict, yard):
@@ -56,6 +98,20 @@ def closed_now(req: dict, yard) -> set[str]:
     if simple_model.PARAMS["closed_retrievable"]:
         return set()
     return simple_model.closed_at(_closures(req, yard), req.get("base_s", 0))
+
+
+def traps(req: dict, yard) -> list[tuple[set[str], float, float]]:
+    """막히는 칸 묶음 [(칸, 시작, 끝)]. 기준 시각 뒤에도 막혀 있는 것만."""
+    base = req.get("base_s", 0)
+    return [(sl, a, b) for sl, a, b in _closures(req, yard) if b > base]
+
+
+def trapped(slot: str, ship: str | None, tr, windows) -> bool:
+    """slot 에 선 ship 의 차가 선적 기간에 막혀 꺼내지 못하는가."""
+    if ship not in windows:
+        return False
+    lo, hi = windows[ship]
+    return any(slot in sl and a < hi and b > lo for sl, a, b in tr)
 
 
 def first_ship(req: dict) -> str | None:
@@ -101,19 +157,23 @@ class _Plan:
         """slot 에 rank 인 차를 세우면 새로 앞을 막게 되는 차 수: 같은 줄 안쪽에서 더 먼저 실릴 차."""
         return sum(1 for d in self.yard.deeper(slot) if self.region_rank(self.occ.get(d)) < rank)
 
-    def destination(self, lot: str | None, avoid: str, rank: int = NOT_TARGET) -> str | None:
-        """받을 칸. 새로 막는 차가 가장 적은 칸을, 같으면 기본 채움 차례가 빠른 칸을 고른다."""
+    def destination(self, lot: str | None, avoid: str, rank: int = NOT_TARGET, ship: str | None = None) -> str | None:
+        """받을 칸. 새로 막는 차가 가장 적은 칸을, 같으면 배에 싣는 일 시간이 짧은(출구에 가까운) 칸을 고른다."""
         best, best_cost = None, None
         for name in ([lot] if lot else list(self.by_lot)):
             for sl in self.by_lot.get(name, []):
                 if sl == avoid or not self.fillable(sl):
                     continue
-                cost = self.blocks(sl, rank)
-                if cost == 0:
-                    return sl
+                cost = (self.blocks(sl, rank), self.reach(sl, ship))
                 if best_cost is None or cost < best_cost:
                     best, best_cost = sl, cost
         return best
+
+    def reach(self, slot: str, ship: str | None) -> float:
+        lot = self.yard.slot[slot]["lot"]
+        if (lot, ship) not in P["road"]:
+            ship = next(k for (l, k) in P["road"] if l == lot)
+        return simple_model.job_time(self.yard, slot, ship, 0, P)
 
     def move(self, slot: str) -> bool:
         """slot 의 차를 같은 주차장의 다른 칸으로. 통로 쪽 차를 먼저 옮긴다. 못 옮기면 False."""
@@ -123,7 +183,8 @@ class _Plan:
         if any(not self.parked(n) for n in ahead) or not self.parked(slot):
             return False                        # 오는 중인 차는 moves 로 옮길 수 없다
         for n in ahead + [slot]:
-            to = self.destination(self.yard.slot[n]["lot"], n, self.region_rank(self.occ[n]))
+            v = self.vehicle.get(self.occ[n], {})
+            to = self.destination(self.yard.slot[n]["lot"], n, self.region_rank(self.occ[n]), v.get("ship"))
             if to is None:
                 return False
             vin = self.occ.pop(n)
@@ -137,39 +198,128 @@ def load_rank(vehicle: dict) -> tuple:
     return RANK.get(vehicle.get("region"), NOT_TARGET), vehicle.get("seq") or 0
 
 
+def arrivals(req: dict, plan) -> list[tuple[float, int, dict]]:
+    """앞으로 나올 차 [(칸에 서는 시각, seq, 계획서 줄)]. 간이 모형의 4단계와 같은 계산 (출고 지연 포함)."""
+    y = req["yard"]
+    delays = [e for e in req.get("events", []) if e.get("type") == "DELIVERY_DELAY"]
+    left = [e["count"] for e in delays]
+    push: dict[str, float] = {}
+    out = []
+    for r in plan or []:
+        seq = int(r["seq"])
+        if seq < y.get("next_seq", 0):
+            continue
+        off = int(r["plan_off_s"]) + push.get(r["factory"], 0)
+        for i, e in enumerate(delays):
+            if r["factory"] == e["target"] and off >= e["start_s"] and left[i] > 0:
+                off += e["delay_s"]
+                left[i] -= 1
+                if left[i] == 0 and P["delay_pushes_followers"]:
+                    push[r["factory"]] = push.get(r["factory"], 0) + e["delay_s"]
+        out.append((off + P["t_transit"].get(r["factory"], 400), seq, r))
+    out.sort(key=lambda a: a[0])
+    return out
+
+
+def assign_arrivals(req: dict, yard, plan_rows, state: _Plan, tr, windows, ships: set[str] | None) -> list[dict]:
+    """폐쇄가 시작되기 전에 들어오는 차를 간이 모형의 기본 채움 차례대로 세워 보고,
+    그 칸이 그 차를 가둘 칸이면 가두지 않을 칸을 배정한다. ships 가 있으면 그 배의 차만."""
+    last = max((a for _, a, _ in tr), default=-1)
+    occ = dict(state.occ)
+    closes = _closures(req, yard)
+    order = yard.order
+    out = []
+    pointer = 0
+
+    def first_free(start, shut, ship=None):
+        for k in range(start, len(order)):
+            sl = order[k]
+            if (sl not in occ and sl not in shut and all(d in occ for d in yard.deeper(sl))
+                    and not (ship and trapped(sl, ship, tr, windows))):
+                return sl
+        return None
+
+    for t, _, r in arrivals(req, plan_rows):
+        if t >= last:
+            break
+        while pointer < len(order) and order[pointer] in occ:
+            pointer += 1
+        shut = simple_model.closed_at(closes, t)
+        slot = first_free(pointer, shut)
+        if slot is None:
+            break
+        ship = r.get("ship")
+        if trapped(slot, ship, tr, windows) and (ships is None or ship in ships):
+            alt = first_free(pointer, shut, ship)
+            if alt is not None:
+                slot = alt
+                out.append(dict(vin=r["vin"], slot=alt))
+        occ[slot] = r["vin"]
+    return out
+
+
+def _score(req: dict, plan_rows, yard, moves, assignments) -> tuple:
+    s, _ = simple_model.evaluate(copy.deepcopy(req), plan_rows, moves, assignments, yard=yard)
+    late = sum(1 for x in s.get("ships", []) if not x.get("on_time"))
+    return late, s["load_time_s"], s["blocked"]
+
+
+def _plan_moves(req, yard, closed, targets) -> _Plan:
+    state = _Plan(req, yard, closed)
+    state.pending = set(targets)
+    for sl in targets:
+        state.move(sl)
+    return state
+
+
 def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
     level = req.get("level")
     if level == "NONE":
         return [], []
     closed = closed_slots(req, yard)
-    locked = closed_now(req, yard)                  # 이미 막혀 꺼낼 수 없는 칸
     if not closed:
-        return [], []                           # v0: AMR_FAULT, DELIVERY_DELAY 는 옮기지 않는다
+        return [], []                           # AMR_FAULT, DELIVERY_DELAY 는 아직 옮기지 않는다
+    locked = closed_now(req, yard)              # 이미 막혀 꺼낼 수 없는 칸
+    tr = traps(req, yard)
+    windows = ship_windows(req)
+    plan_rows = get_plan(req)
 
-    plan = _Plan(req, yard, closed)
-    inside = [sl for sl in plan.occ if sl in closed and sl not in locked and plan.parked(sl)]
-    if level == "SMALL":
-        ship = first_ship(req)
-        inside = [sl for sl in inside if plan.vehicle[plan.occ[sl]].get("ship") == ship]
-    targets = sorted(inside, key=lambda sl: load_rank(plan.vehicle[plan.occ[sl]]))
+    ships = {first_ship(req)} if level == "SMALL" else None
+    probe = _Plan(req, yard, closed)
 
-    if level == "LARGE":
+    def is_target(sl):
+        v = probe.vehicle.get(probe.occ[sl], {})
+        return (sl not in locked and probe.parked(sl) and probe.region_rank(probe.occ[sl]) != NOT_TARGET
+                and (ships is None or v.get("ship") in ships) and trapped(sl, v.get("ship"), tr, windows))
+
+    targets = sorted((sl for sl in probe.occ if sl in closed and is_target(sl)),
+                     key=lambda sl: load_rank(probe.vehicle[probe.occ[sl]]))
+
+    def build(slots):
+        state = _plan_moves(req, yard, closed, slots)
+        assignments = []
+        if level in ("MEDIUM", "LARGE"):
+            for sl in sorted(state.reserved & closed):
+                vin = state.occ.get(sl)
+                to = state.destination(None, sl, state.region_rank(vin), state.vehicle.get(vin, {}).get("ship"))
+                if vin and to:
+                    state.occ[to] = state.occ.pop(sl)
+                    assignments.append(dict(vin=vin, slot=to))
+        assignments += assign_arrivals(req, yard, plan_rows, state, tr, windows, ships)
+        return state, state.moves, assignments
+
+    state, moves, assignments = build(targets)
+
+    if level == "LARGE":                        # 앞을 막을 차를 더 옮겨 보고, 간이 모형으로 나아질 때만 남긴다
         lots = {yard.slot[sl]["lot"] for sl in closed}
-        rank = lambda vin: RANK.get(plan.vehicle.get(vin, {}).get("region"), NOT_TARGET)   # noqa: E731
-        blockers = [sl for sl, _ in simple_model.relocations_in(yard, plan.occ, rank)
-                    if yard.slot[sl]["lot"] in lots and sl not in closed and plan.parked(sl)]
-        targets += sorted(blockers, key=lambda sl: load_rank(plan.vehicle[plan.occ[sl]]))
-
-    plan.pending = set(targets)
-    for sl in targets:
-        plan.move(sl)
-
-    assignments = []
-    if level in ("MEDIUM", "LARGE"):
-        for sl in sorted(plan.reserved & closed):
-            vin = plan.occ.get(sl)
-            to = plan.destination(None, sl, plan.region_rank(vin))
-            if vin and to:
-                plan.occ[to] = plan.occ.pop(sl)
-                assignments.append(dict(vin=vin, slot=to))
-    return plan.moves, assignments
+        blockers = [sl for sl, _ in simple_model.relocations_in(yard, state.occ, state.region_rank)
+                    if yard.slot[sl]["lot"] in lots and sl not in closed and sl in probe.occ and probe.parked(sl)]
+        blockers.sort(key=lambda sl: load_rank(probe.vehicle[probe.occ[sl]]))
+        best = (_score(req, plan_rows, yard, moves, assignments), moves, assignments)
+        for n in sorted({len(blockers), len(blockers) // 2, len(blockers) // 4} - {0}, reverse=True):
+            _, mv, asg = build(targets + blockers[:n])
+            score = _score(req, plan_rows, yard, mv, asg)
+            if score[2] == 0 and score[:2] < best[0][:2]:
+                best = (score, mv, asg)
+        moves, assignments = best[1], best[2]
+    return moves, assignments
