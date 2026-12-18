@@ -98,7 +98,7 @@ Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소�
 | 200 | 결과 저장. 단계는 `DONE` |
 | 400, 401, 500 | `FAILED`, `SCORER_ERROR`. 계산 서버 오류 본문의 `code`(예: 칸 구조가 다르면 `LAYOUT_MISMATCH`)는 로그에 남긴다 |
 | 503 (바쁨) | 잠시 뒤 다시 보냄. 횟수 상한은 정해지지 않았다 |
-| `SCORER_TIMEOUT_S`(기본 300초) 안에 답 없음 | `FAILED`, `TIMEOUT` |
+| `SCORER_TIMEOUT_S`(10초, 아래 8절) 안에 답 없음 | `FAILED`, `TIMEOUT` |
 | 연결 안 됨 | `FAILED`, `SCORER_UNREACHABLE` |
 
 ## 5. 메시지
