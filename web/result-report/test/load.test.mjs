@@ -90,3 +90,19 @@ test('확인용 서버: 페이지와 예시를 내주고, 저장소 밖은 막�
     await new Promise((ok) => server.close(ok));
   }
 });
+
+test('확인용 서버: 포트가 막혀 있으면 다음 포트로, 포트를 정했으면 실패를 알린다', async () => {
+  const { listen } = await import('../serve.mjs');
+  const blocker = makeServer();
+  const busy = await listen(blocker, 0);              // 아무 빈 포트를 하나 막아 둔다
+  const next = makeServer();
+  const fixed = makeServer();
+  try {
+    const used = await listen(next, busy);
+    assert.ok(used > busy && used <= busy + 20);
+    await assert.rejects(listen(fixed, busy, { fixed: true }), (e) => ['EADDRINUSE', 'EACCES'].includes(e.code) && e.port === busy);
+  } finally {
+    await new Promise((ok) => blocker.close(ok));
+    await new Promise((ok) => next.close(ok));
+  }
+});
