@@ -14,6 +14,8 @@
 - MEDIUM: 막히는 칸에 선 차 모두. 막히는 칸에 오는 중(reserved)인 차는 assignments 로 다른 칸을 준다
 - LARGE : MEDIUM 에 더해, 같은 주차장 다른 구역에서 선적 때 앞을 막을 차(간이 모형이 옮겨 세움으로 셀 차)
 - AMR_FAULT, DELIVERY_DELAY 는 v0 에서 옮기는 차가 없다 (가짜 응답과 같음)
+- 막히는 칸은 간이 모형의 closures 로 구한다(yard.closed_slots 범위 모양과 ZONE_CLOSED).
+  기준 시각에 이미 막힌 칸의 차는 꺼낼 수 없으므로 옮기지 않는다. 폐쇄가 지금 시작되면 SMALL, MEDIUM 은 옮길 차가 없다
 
 재배치가 지키는 조건 (api.md "재배치가 지켜야 할 조건", 간이 모형의 검사와 같음):
 - 같은 주차장 안에서만 옮긴다
@@ -26,7 +28,6 @@
 """
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -37,17 +38,24 @@ RANK = simple_model.RANK
 NOT_TARGET = simple_model.NOT_TARGET
 
 
+def _closures(req: dict, yard):
+    return simple_model.closures(yard, req.get("events", []), req["yard"].get("closed_slots"))
+
+
 def closed_slots(req: dict, yard) -> set[str]:
-    """ZONE_CLOSED 로 막히는 칸과 yard.closed_slots. 열을 열 번호 차례로 amount 비율만큼 막는다(간이 모형과 같은 규칙)."""
-    out = set(req["yard"].get("closed_slots") or [])
-    for e in req.get("events", []):
-        if e.get("type") != "ZONE_CLOSED":
-            continue
-        zone = e.get("target")
-        cols = sorted({s["column"] for s in yard.slot.values() if s["zone"] == zone})
-        shut = set(cols[:math.ceil(e.get("amount", 1) * len(cols))])
-        out |= {k for k, s in yard.slot.items() if s["zone"] == zone and s["column"] in shut}
+    """언제든 막히는 칸 모두: yard.closed_slots(범위 모양 또는 칸 이름)와 ZONE_CLOSED. 간이 모형의 closures 를 그대로 쓴다.
+    받는 칸으로 쓰지 않는다 (곧 막힐 칸에 넣지 않게)."""
+    out: set[str] = set()
+    for slots, _, _ in _closures(req, yard):
+        out |= slots
     return out
+
+
+def closed_now(req: dict, yard) -> set[str]:
+    """기준 시각에 이미 막힌 칸. 그 칸의 차는 꺼낼 수 없다(closed_retrievable 거짓, 재원과 정함)."""
+    if simple_model.PARAMS["closed_retrievable"]:
+        return set()
+    return simple_model.closed_at(_closures(req, yard), req.get("base_s", 0))
 
 
 def first_ship(req: dict) -> str | None:
@@ -134,11 +142,12 @@ def propose(req: dict, yard) -> tuple[list[dict], list[dict]]:
     if level == "NONE":
         return [], []
     closed = closed_slots(req, yard)
+    locked = closed_now(req, yard)                  # 이미 막혀 꺼낼 수 없는 칸
     if not closed:
         return [], []                           # v0: AMR_FAULT, DELIVERY_DELAY 는 옮기지 않는다
 
     plan = _Plan(req, yard, closed)
-    inside = [sl for sl in plan.occ if sl in closed and plan.parked(sl)]
+    inside = [sl for sl in plan.occ if sl in closed and sl not in locked and plan.parked(sl)]
     if level == "SMALL":
         ship = first_ship(req)
         inside = [sl for sl in inside if plan.vehicle[plan.occ[sl]].get("ship") == ship]

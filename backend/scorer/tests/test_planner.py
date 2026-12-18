@@ -117,3 +117,29 @@ def test_fast_enough(yard, demo):
     for level in LEVELS:
         planner.propose(request(demo, level), yard)
     assert time.perf_counter() - started < 6.0                   # 단계 하나 2초 (MODEL.md 목표)
+
+
+def test_closed_slots_range_shape(yard, demo):
+    """api.md 확정 모양 yard.closed_slots {zone, columns: [처음, 끝], until_s} 를 받는다. 지금 막힌 칸의 차는 꺼내지 않는다."""
+    state, _ = demo
+    y = copy.deepcopy(state["yard"])
+    y["closed_slots"] = [{"zone": "A4", "columns": [1, 3], "until_s": None}]
+    req = dict(level="MEDIUM", base_s=state["base_s"], yard=y, events=[])
+    locked = planner.closed_now(req, yard)
+    assert locked and all(yard.slot[s]["zone"] == "A4" and yard.slot[s]["column"] <= 3 for s in locked)
+    moves, assignments = planner.propose(req, yard)
+    assert all(m["from_slot"] not in locked and m["to_slot"] not in locked for m in moves)
+    summary, _ = M.evaluate(copy.deepcopy(req), None, moves, assignments, yard=yard)
+    assert summary["blocked"] == 0
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_closure_starting_now(yard, demo, level):
+    """폐쇄가 기준 시각에 시작되면 막힌 구역의 차는 꺼낼 수 없다(재원과 정함). 간이 모형이 건너뛸 재배치를 내지 않는다."""
+    req = request(demo, level)
+    req["events"] = [dict(req["events"][0], start_s=req["base_s"])]
+    moves, assignments = planner.propose(req, yard)
+    closed = planner.closed_slots(req, yard)
+    assert all(m["from_slot"] not in closed for m in moves)
+    summary, _ = M.evaluate(copy.deepcopy(req), None, moves, assignments, yard=yard)
+    assert summary["blocked"] == 0
