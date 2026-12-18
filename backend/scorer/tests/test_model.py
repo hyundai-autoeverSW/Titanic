@@ -51,8 +51,9 @@ def test_delay_pushes_followers(yard):
     req = dict(base_s=0, level="NONE", yard=dict(next_seq=0, slots=[], vehicles=[], robots={"B": 28, "C": 16},
                                                  ships=[dict(ship="S1", departure_s=10 ** 9, load_start_s=2000, capacity=1452, loaded=0)]),
                events=[dict(type="DELIVERY_DELAY", target="F2", count=2, delay_s=3600, start_s=0)])
-    _, only = M.evaluate(req, plan, yard=yard)
-    _, pushed = M.evaluate(req, plan, yard=yard, params=dict(delay_pushes_followers=True))
+    once = dict(rolling_loading=False)              # 선적 시작(2,000초)에 한 번만 싣는다고 보고, 그때까지 선 차를 센다
+    _, only = M.evaluate(req, plan, yard=yard, params=once)
+    _, pushed = M.evaluate(req, plan, yard=yard, params=dict(once, delay_pushes_followers=True))
     assert only["incoming"] == 7                    # 첫 두 대는 늦어서, 열 번째 차는 원래 2,071초에 서서 2,000초 안에 못 선다
     assert pushed["incoming"] == 0                  # 뒤따르는 차도 한 시간씩 밀린다
 
@@ -65,3 +66,15 @@ def test_request_not_changed(yard):
     before = json.dumps(req, sort_keys=True)
     M.evaluate(req, None, yard=yard)
     assert json.dumps(req, sort_keys=True) == before
+
+
+def test_rolling_loading(yard):
+    """배별 선적: 선적 시작 뒤에 선 차도 30분마다 줄에 들어가 실린다. 한 번만 싣는 방식에서는 실리지 않는다."""
+    plan = [dict(seq=str(i), factory="F4", vin=f"V{i}", region="미국", ship="S1", plan_off_s=str(i * 600)) for i in range(1, 7)]
+    ships = [dict(ship="S1", departure_s=20000, load_start_s=0, capacity=100, loaded=0)]
+    req = dict(base_s=0, level="NONE", yard=dict(next_seq=0, slots=[], vehicles=[], robots={"B": 28, "C": 16}, ships=ships),
+               events=[dict(type="AMR_FAULT", targets=["AMR-B01"], start_s=0, duration_s=3600)])
+    _, rolling = M.evaluate(req, plan, yard=yard)
+    _, once = M.evaluate(req, plan, yard=yard, params=dict(rolling_loading=False))
+    assert rolling["targets"] == 6 and rolling["loaded_by_departure"]["S1"] == 6   # 마감(18,000초) 전에 선 차는 모두
+    assert once["targets"] == 0                     # 0초에는 선 차가 없다

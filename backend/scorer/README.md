@@ -44,14 +44,16 @@ cd backend/scorer
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest                                   :: 테스트 15개 (API 10, 간이 모형 5)
+pytest                                   :: 테스트 22개 (API 16, 간이 모형 6)
 uvicorn app.main:app --port 8001
 ```
 
 - `/evaluate`는 `app/planner.py`의 `propose()`로 단계의 재배치 목록을 받아 간이 모형으로 요약 숫자를 낸다. `propose()`는 연창의 대응안 생성(C-01)이 들어갈 자리이고, 지금은 모든 단계가 빈 목록이라 네 단계의 숫자가 같다
 - 앞으로 나올 차는 `yard.plan_ref`의 파일 이름으로 `PLAN_DIR`(없으면 `data/demo/`)에서 찾는다
-- `exit_wait_avg_s`, `exit_wait_max_s`는 간이 모형이 추정하지 않는다. 명세가 정수를 요구해서 코어로 잰 값(3초, 65초)을 임시로 넣는다. `null` 허용은 PR #4 에 제안해 두었다
-- 추천은 기준이 정해지기 전까지 Unreal 가짜 응답과 같은 규칙(배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 선적이 가장 빨리 끝나는 것)이다
+- `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m`은 간이 모형이 셈하지 않아 `null`로 준다(api.md 9efae03). 응답에서 빠지지 않는다
+- 요청의 `yard.layout`(칸 수와 `yard_slots.csv`의 FNV-1a 64 hash)이 `data/yard_slots.csv`와 다르면 400 `LAYOUT_MISMATCH`로 거절한다(backend.md). 지금 값 `54e623adc5deb644`
+- `yard.closed_slots`는 `{zone, columns: [처음, 끝], until_s}` 모양을 받는다(api.md 확정). 예전 칸 이름 글자도 받는다
+- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
 - 칸 목록에 없는 칸이 오면 빼고 계산한다
 
 ## 만드는 것

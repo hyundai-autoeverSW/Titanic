@@ -9,6 +9,7 @@
 """
 import argparse
 import csv
+import heapq
 import json
 import math
 import sys
@@ -29,16 +30,23 @@ PARAMS = dict(
     road={("A", "S1"): 240.0, ("A", "S2"): 370.0, ("B", "S1"): 240.0, ("B", "S2"): 370.0,
           ("C", "S1"): 430.0, ("C", "S2"): 700.0},                                # 선적 도로 입구에서 배까지 (simulation.md)
     hub_of_lot={"A": "B", "B": "B", "C": "C"},
-    # 배 안 층: 채우는 차례대로 (이름, 자리, 같은 배 간격 초, 한 대에 더 걸리는 초). 간격과 더 걸리는 시간은 코어로 잰 값
-    deck=[("1.7", 156, 30, 0), ("6.7", 144, 250, 60), ("9.2", 144, 310, 100), ("11.7", 144, 475, 150),
-          ("14.2", 144, 494, 110), ("16.7", 144, 650, 250), ("19.2", 144, 880, 450), ("21.7", 144, 950, 500),
-          ("-3.3", 144, 510, 250), ("-0.8", 144, 585, 300)],
+    # 배 안 층: 채우는 차례대로 (이름, 자리, 같은 배 간격 초, 한 대에 더 걸리는 초).
+    # 재원이 경사로 규칙을 푼 코어(feat/dashboard-hud 9da9429)로 잰 값. 고치기 전(배마다 경사로에 한 조)의 값은 MODEL.md
+    deck=[("1.7", 156, 30, 0), ("6.7", 144, 17, 20), ("9.2", 144, 17, 60), ("11.7", 144, 16, 100),
+          ("14.2", 144, 15, 150), ("16.7", 144, 15, 170), ("19.2", 144, 17, 220), ("21.7", 144, 17, 240),
+          ("-3.3", 144, 17, 150), ("-0.8", 144, 17, 50)],
+    # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계. 코어 두 실행에 맞추고 세 번째 실행으로 검증 (MODEL.md).
+    # 까닭은 배 안 경사로를 오르는 조와 내려오는 조가 번갈아 쓰는 것(재원). 경사로가 넓어지면 다시 잰다
+    loaders={"B": 7, "C": 5},
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
-    closed_retrievable=True,                        # 막힌 구역의 차를 꺼낼 수 있는가 (MODEL.md Q2)
-    delay_pushes_followers=False,                   # 출고 지연 때 뒤따르는 차도 밀리는가 (MODEL.md Q3)
-    load_start_s=None,                              # None 이면 운항 계획의 가장 이른 load_start_s
+    closed_retrievable=False,                       # 막힌 구역의 차를 기간 중에 꺼낼 수 있는가. 못 꺼낸다 (2026-12-18 재원)
+    delay_pushes_followers=False,                   # 출고 지연 때 뒤따르는 차도 밀리는가. 첫 count 대만 늦는다 (2026-12-18 재원)
+    load_start_s=None,                              # None 이면 배마다 운항 계획의 load_start_s
+    rolling_loading=True,                           # 배마다 선적 시작부터 load_batch_s 마다 새로 선 차를 더 넣는다 (Unreal 9da9429)
+    load_batch_s=1800,                              # 더 넣는 간격 (Unreal: 30분)
+    load_cutoff_h=2.0,                              # 선적 마감: 출항 이 시간 전 (Unreal LoadCutoffHours)
 )
 
 
@@ -92,9 +100,22 @@ def window(e):
 
 
 def closures(yard, events, extra):
-    """ZONE_CLOSED: 구역의 열을 열 번호 차례로 amount 비율만큼, start_s 부터 duration_s 동안 막는다 (backend.md).
-    yard.closed_slots 는 이벤트 전부터 막힌 칸으로 보고 계속 막는다."""
-    out = [(set(extra or []), 0, FOREVER)] if extra else []
+    """막힌 칸 목록 [(칸 집합, 시작, 끝)].
+    yard.closed_slots 는 base_s 에 이미 막힌 칸(api.md): {"zone", "columns": [처음, 끝](양 끝 포함), "until_s"(끝까지면 null)}.
+    예전 모양인 칸 이름 글자도 받는다(끝까지 막힘).
+    ZONE_CLOSED 는 구역의 열을 열 번호 차례로 amount 비율만큼, start_s 부터 duration_s 동안 막는다 (backend.md)."""
+    out = []
+    names = set()
+    for c in extra or []:
+        if isinstance(c, str):
+            names.add(c)
+            continue
+        lo, hi = (c.get("columns") or [0, 10 ** 6])[:2]
+        until = c.get("until_s")
+        slots = {k for k, s in yard.slot.items() if s["zone"] == c.get("zone") and lo <= s["column"] <= hi}
+        out.append((slots, -FOREVER, FOREVER if until is None else until))
+    if names:
+        out.append((names, -FOREVER, FOREVER))
     for e in events:
         if e.get("type") == "ZONE_CLOSED":
             cols = sorted({s["column"] for s in yard.slot.values() if s["zone"] == e["target"]})
@@ -134,13 +155,14 @@ def reserve(n, every):
     return max(floor, min(n - 1, math.ceil(PARAMS["t_park_mean"] / max(every, 1.0) * 1.5)))
 
 
-def finish(start, work, hub, robots, fault_list, every):
+def finish(start, work, hub, robots, fault_list, every, cap=None):
     """work(로봇 초)만큼의 일을, 시각에 따라 바뀌는 선적 조 수로 끝내는 시각."""
     cuts = sorted({t for _, a, b in fault_list for t in (a, b) if t > start} | {FOREVER})
     t, left = start, work
     for nxt in cuts:
         n = robots_at(robots, fault_list, hub, t)
         k = max(1, n - reserve(n, every))
+        k = min(k, cap) if cap else k                 # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계 (MODEL.md)
         if left <= k * (nxt - t):
             return t + left / k
         left -= k * (nxt - t)
@@ -245,7 +267,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     for m in sorted(moves, key=lambda m: m.get("order", 0)):
         a, b, vin = m.get("from_slot"), m.get("to_slot"), m.get("vin")
         ok = (a in yard.slot and b in yard.slot and occ.get(a) == vin and veh.get(vin, {}).get("state") == "PARKED"
-              and yard.slot[a]["lot"] == yard.slot[b]["lot"] and all(n not in occ for n in yard.nearer(a)) and fillable(b, base))
+              and yard.slot[a]["lot"] == yard.slot[b]["lot"] and all(n not in occ for n in yard.nearer(a)) and fillable(b, base)
+              and (p["closed_retrievable"] or a not in closed_at(closes, base)))        # 막힌 칸의 차는 꺼낼 수 없다
         if not ok:
             blocked += 1
             continue
@@ -259,8 +282,15 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         assign[a.get("vin") or a.get("seq")] = a["slot"]
 
     # 4. 앞으로 나올 차. 출고 시각(지연 반영) + 이동 시간에 칸에 선다
-    load_start = p["load_start_s"] if p["load_start_s"] is not None else min((s.get("load_start_s", base) for s in ships.values()), default=base)
-    load_start = max(load_start, base)
+    def ship_start(s):
+        return max(base, s.get("load_start_s", base) if p["load_start_s"] is None else p["load_start_s"])
+
+    def ship_cutoff(s):
+        return s["departure_s"] - p["load_cutoff_h"] * 3600
+
+    load_start = min((ship_start(s) for s in ships.values()), default=base)
+    # 배별 선적이면 마지막 마감까지 들어오는 차를 세운다. 한 번만 싣는 방식이면 선적 시작까지만
+    horizon = max((ship_cutoff(s) for s in ships.values()), default=load_start) if p["rolling_loading"] else load_start
     delays = [e for e in events if e.get("type") == "DELIVERY_DELAY"]
     left = [e["count"] for e in delays]             # 요청은 고치지 않는다 (단계마다 같은 요청으로 부른다)
     push = {}                                       # 공장 -> 뒤따르는 차가 밀리는 초 (delay_pushes_followers)
@@ -278,10 +308,11 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
                     push[r["factory"]] = push.get(r["factory"], 0) + e["delay_s"]
         arrivals.append((off + p["t_transit"].get(r["factory"], 400), seq, r))
     arrivals.sort(key=lambda a: a[0])
+    parked_at = {v: -FOREVER for v in occ.values()}  # 차가 칸에 선 시각. 기준 시각에 이미 선 차는 처음부터
     pointer = 0
     incoming = 0
     for t, seq, r in arrivals:
-        if t > load_start:
+        if t > horizon:
             break
         slot = assign.get(r["vin"]) or assign.get(seq)
         if slot is not None and not fillable(slot, t):
@@ -298,40 +329,63 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
             if k == len(yard.order):
                 break
             slot = yard.order[k]
-        occ[slot] = r["vin"]
+        occ[slot] = r["vin"]                        # 줄임: 선적으로 비는 칸은 다시 쓰지 않는다 (야적장이 넉넉하다)
         where[r["vin"]] = slot
         veh[r["vin"]] = dict(vin=r["vin"], seq=seq, region=r["region"], ship=r["ship"], state="PARKED")
+        parked_at[r["vin"]] = t
         incoming += 1
     # 선적 중에 들어오는 차의 간격 (주차에 남기는 조를 정한다). 줄임: 두 구역에 로봇 수 비율로 나눈다
     later = [t for t, _, _ in arrivals if load_start < t <= load_start + 6 * 3600]
     rate = len(later) / (6 * 3600)
     total = sum(robots.values()) or 1
     every = {h: (1.0 / (rate * n / total) if rate else 0.0) for h, n in robots.items()}
-    detail.update(load_start_s=load_start, incoming=incoming, parked_at_load=len(occ),
+    detail.update(load_start_s=load_start, incoming=incoming, parked=len(occ),
                   reserve={h: reserve(n, every[h]) for h, n in robots.items()})
 
-    # 5. 선적 대상과 배. 차의 배가 차면 다른 배로 (코어와 같음). 두 배에 다 못 실으면 이번 대상이 아니다
+    # 5. 선적 줄. 배마다 선적 시작부터 마감(출항 load_cutoff_h 시간 전)까지 load_batch_s 마다, 그 배로 정해진 차 가운데
+    #    칸에 선 차를 용량까지 줄에 넣는다(Unreal 9da9429 의 StartLoadingShip). 배가 비어 있는 차는 다음에 떠나는 배로.
+    #    rolling_loading 이 거짓이면 배마다 선적 시작에 한 번만 넣는다(코어 측정 도구와 같은 방식)
+    batches = []
+    last_in = max([t for t in parked_at.values() if t > -FOREVER] + [load_start])   # 이 뒤로는 새로 서는 차가 없다
+    for k, s in ships.items():
+        t = ship_start(s)
+        while True:
+            batches.append((t, k))
+            t += p["load_batch_s"]
+            if not p["rolling_loading"] or t > ship_cutoff(s) or t > last_in + p["load_batch_s"]:
+                break
+    batches.sort()
+    order_by_dep = sorted(ships, key=lambda k: ships[k]["departure_s"])
     room = {k: s["capacity"] - s.get("loaded", 0) for k, s in ships.items()}
-    deck_pos = {k: s.get("loaded", 0) for k, s in ships.items()}
-    cars = sorted(occ.values(), key=lambda v: (RANK.get(veh.get(v, {}).get("region"), NOT_TARGET), veh.get(v, {}).get("seq", 0)))
-    target = {}
-    for v in cars:
-        info = veh.get(v, {})
-        rank = RANK.get(info.get("region"), NOT_TARGET)
-        want = info.get("ship") or "S2"
-        ship = want if room.get(want, 0) > 0 else next((k for k in room if room[k] > 0), None)
-        if ship is None or rank == NOT_TARGET:
-            continue
-        room[ship] -= 1
-        target[v] = (rank, ship)
+    cars = sorted(occ.values(), key=lambda v: veh.get(v, {}).get("seq", 0))
+    target = {}                                     # 차 -> (지역 차례, 배, 줄에 들어간 시각)
+    for t, k in batches:
+        nxt = next((x for x in order_by_dep if ships[x]["departure_s"] > t), None)
+        for v in cars:
+            if room[k] <= 0:
+                break
+            if v in target or parked_at.get(v, FOREVER) > t:
+                continue
+            info = veh.get(v, {})
+            rank = RANK.get(info.get("region"), NOT_TARGET)
+            if rank == NOT_TARGET or (info.get("ship") or nxt) != k:
+                continue
+            room[k] -= 1
+            target[v] = (rank, k, t)
     detail["targets"] = len(target)
+    detail["targets_by_ship"] = {k: sum(1 for _, s, _ in target.values() if s == k) for k in ships}
+    detail["batches"] = len(batches)
 
-    # 6. 옮겨 세움
-    moved_out = relocations_in(yard, occ, lambda v: target.get(v, (NOT_TARGET, None))[0])
+    # 6. 옮겨 세움 (선적 대상 전체가 선 모습으로 센다. 줄임: 차가 들어오고 나가는 차례는 보지 않는다)
+    moved_out = relocations_in(yard, occ, lambda v: target.get(v, (NOT_TARGET, None, 0))[0])
     reloc_time = {}
+    reloc_count = {}
     for sl, r in moved_out:
         key = (p["hub_of_lot"][yard.slot[sl]["lot"]], r)
         reloc_time[key] = reloc_time.get(key, 0.0) + move_time(yard, sl, sl, p)
+    for v, (r, _, _) in target.items():
+        key = (p["hub_of_lot"][yard.slot[where[v]]["lot"]], r)
+        reloc_count[key] = reloc_count.get(key, 0) + 1
     shut_now = closed_at(closes, load_start)
     out_of_order = 0                                # 줄임: 옮길 빈 칸이 모자라는 경우만 센다
     for lot in "ABC":
@@ -339,49 +393,83 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         free = sum(1 for k, s in yard.slot.items() if s["lot"] == lot and k not in occ and k not in shut_now)
         out_of_order += max(0, need - free)
 
-    # 7. 시간. 지역마다 max(인계 구역별 로봇 시간, 배별 경사로 시간)을 더한다
-    clock = load_start
+    # 7. 시간. 한 대씩 싣는다. 줄에서 지금 차례인 지역의 차 가운데, 로봇이 먼저 비는 인계 구역의 차를 고른다(코어의 PumpLoading).
+    #    인계 구역은 선적 조 수만큼 나눠 일하는 하나의 덩어리로 보고(hub_t), 배는 층마다의 경사로 간격으로 한 대씩 받는다(ship_t)
+    def earliest(v):
+        if p["closed_retrievable"]:
+            return -FOREVER
+        sl = where[v]
+        return max([b for slots, a, b in closes if sl in slots and a < b] + [-FOREVER])   # 막힌 동안은 꺼낼 수 없다
+
+    pending = sorted((t_in, veh.get(v, {}).get("seq", 0), v) for v, (_, _, t_in) in target.items())
+    ready = {}                                      # (지역 차례, 인계 구역) -> 힙 [(seq, 차)]
+    held = []                                       # 막힌 칸이라 기다리는 차 [(풀리는 시각, seq, 차)]
+    hub_t = {h: load_start for h in robots}
+    ship_t = {k: load_start for k in ships}
+    deck_pos = {k: s.get("loaded", 0) for k, s in ships.items()}
+    deck_total = sum(lv[1] for lv in p["deck"])
     done = {}
-    phases = []
-    for rank in sorted({r for r, _ in target.values()}):
-        hub_work, ramp = {}, {}
-        waits = 0.0                                 # 막힌 칸의 차를 꺼낼 수 없으면 그 구역이 열릴 때까지
-        for v, (r, ship) in target.items():
-            if r != rank:
+    now = load_start
+    pi = 0
+    queued = 0
+    while pi < len(pending) or queued or held:
+        while pi < len(pending) and pending[pi][0] <= now:
+            _, seq, v = pending[pi]
+            pi += 1
+            if earliest(v) > now:
+                heapq.heappush(held, (earliest(v), seq, v))
                 continue
-            level = deck_level(p["deck"], deck_pos[ship])
-            deck_pos[ship] += 1
-            ramp[ship] = ramp.get(ship, 0.0) + level[2]
-            hub = p["hub_of_lot"][yard.slot[where[v]]["lot"]]
-            hub_work[hub] = hub_work.get(hub, 0.0) + job_time(yard, where[v], ship, level[3], p)
-            if not p["closed_retrievable"]:
-                for slots, a, b in closes:
-                    if where[v] in slots and a <= clock < b:
-                        waits = max(waits, b - clock)
-        for (hub, r), t in reloc_time.items():
-            if r == rank:
-                hub_work[hub] = hub_work.get(hub, 0.0) + t * p["k_reloc"]
-        hub_time = {h: finish(clock, w, h, robots, fault_list, every.get(h, 0.0)) - clock for h, w in hub_work.items()}
-        span = max(list(hub_time.values()) + list(ramp.values()) + [waits])
-        phases.append(dict(rank=rank, start_s=round(clock), hub_s={h: round(t) for h, t in hub_time.items()},
-                           ramp_s={s: round(t) for s, t in ramp.items()}, wait_s=round(waits)))
-        for ship in ramp:
-            done[ship] = clock + max(ramp[ship], max(hub_time.values(), default=0.0), waits)
-        clock += span
-    detail["phases"] = phases
-    detail["done_s"] = {k: round(t) for k, t in done.items()}            # 배마다 마지막 대상 차가 실린 시각
+            r, _, _ = target[v]
+            heapq.heappush(ready.setdefault((r, p["hub_of_lot"][yard.slot[where[v]]["lot"]]), []), (seq, v))
+            queued += 1
+        while held and held[0][0] <= now:
+            _, seq, v = heapq.heappop(held)
+            r, _, _ = target[v]
+            heapq.heappush(ready.setdefault((r, p["hub_of_lot"][yard.slot[where[v]]["lot"]]), []), (seq, v))
+            queued += 1
+        if not queued:
+            nexts = ([pending[pi][0]] if pi < len(pending) else []) + ([held[0][0]] if held else [])
+            if not nexts:
+                break
+            now = max(now, min(nexts))
+            continue
+        r = min(k[0] for k, h in ready.items() if h)
+        hubs = [k[1] for k, h in ready.items() if h and k[0] == r]
+        hub = min(hubs, key=lambda h: hub_t[h])
+        seq, v = heapq.heappop(ready[(r, hub)])
+        queued -= 1
+        _, ship, _ = target[v]
+        level = deck_level(p["deck"], deck_pos[ship] % deck_total)        # 갑판이 차면 그 배의 갑판만 비운다 (9da9429)
+        deck_pos[ship] += 1
+        work = job_time(yard, where[v], ship, level[3], p)
+        key = (hub, r)
+        if reloc_count.get(key):
+            work += reloc_time.get(key, 0.0) * p["k_reloc"] / reloc_count[key]   # 그 지역을 꺼내며 옮겨 세우는 시간을 나눠 얹는다
+        hub_t[hub] = finish(max(hub_t[hub], now), work, hub, robots, fault_list, every.get(hub, 0.0), p.get("loaders", {}).get(hub))
+        ship_t[ship] = max(ship_t[ship], now) + level[2]
+        done[v] = max(hub_t[hub], ship_t[ship])
+        busy = [hub_t[k[1]] for k, h in ready.items() if h]
+        now = max(now, min(busy) if busy else hub_t[hub])
+    done_ship = {}
+    for v, d in done.items():
+        k = target[v][1]
+        done_ship[k] = max(done_ship.get(k, base), d)
+    detail["done_s"] = {k: round(t) for k, t in done_ship.items()}       # 배마다 마지막 대상 차가 실린 시각
+    detail["hub_busy_until_s"] = {h: round(t) for h, t in hub_t.items()}
+    detail["loaded_by_departure"] = {k: sum(1 for v, d in done.items() if target[v][1] == k and d <= ships[k]["departure_s"]) for k in ships}
+    end = max(done_ship.values(), default=base)
 
     summary = dict(
         relocations=round(len(moved_out) * p["k_reloc"]),
         out_of_order=out_of_order,
         blocked=blocked,
-        load_time_s=round(clock - base),            # base_s 부터 마지막 대상 차가 실리기까지 (PR #4 에 제안한 정의)
+        load_time_s=round(end - base),              # base_s 부터 마지막 대상 차가 실리기까지 (재원과 정함)
         exit_wait_avg_s=None,
         exit_wait_max_s=None,
-        departures=sum(1 for k, s in ships.items() if deck_pos.get(k, 0) >= s["capacity"]),
+        departures=sum(1 for k in ships if k in done_ship),               # 대상 차를 모두 실은 배
         moved=moved,
-        ships=[dict(ship=k, planned_s=s["departure_s"], expected_s=round(max(done.get(k, base), s["departure_s"])),
-                    on_time=done.get(k, base) <= s["departure_s"]) for k, s in sorted(ships.items())],
+        ships=[dict(ship=k, planned_s=s["departure_s"], expected_s=round(max(done_ship.get(k, base), s["departure_s"])),
+                    on_time=done_ship.get(k, base) <= s["departure_s"]) for k, s in sorted(ships.items())],
         amr_work_s=round(amr_work),
         amr_distance_m=None,
     )

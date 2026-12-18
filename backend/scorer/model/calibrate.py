@@ -18,7 +18,7 @@ REGION = ["미국", "유럽", "중동"]
 
 
 def main():
-    path = Path(sys.argv[1]) if len(sys.argv) > 1 else M.DATA / "measure" / "core_cars_base.csv"
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else M.DATA / "measure" / "ramp_9da9429" / "core_cars_base.csv"
     load_after = int(sys.argv[2]) if len(sys.argv) > 2 else 300
     core_reloc = int(sys.argv[3]) if len(sys.argv) > 3 else 285
     rows = M.read_csv(path)
@@ -53,7 +53,7 @@ def main():
     t_fixed = statistics.median(resid) if resid else p["t_fixed"]
 
     start = time.perf_counter()
-    summary, detail = M.evaluate(req, plan, yard=yard, params=dict(t_fixed=t_fixed))
+    summary, detail = M.evaluate(req, plan, yard=yard, params=dict(t_fixed=t_fixed, rolling_loading=False))   # 코어 측정 도구는 한 번만 싣는다
     took = time.perf_counter() - start
 
     loaded = [r for r in rows if float(r["t_loaded"]) > 0]
@@ -69,7 +69,7 @@ def main():
     line("S1 마지막 (s)", core_done["S1"], model_done.get("S1", 0))
     line("S2 마지막 (s)", core_done["S2"], model_done.get("S2", 0))
     line("선적 시간 (s)", core_end - base, summary["load_time_s"])
-    print(f"모형 계산 {took * 1000:.0f} ms. 남긴 조 {detail['reserve']}. 지역별: {detail['phases']}")
+    print(f"모형 계산 {took * 1000:.0f} ms. 남긴 조 {detail['reserve']}. 배별 대상 {detail['targets_by_ship']}")
 
 
 if __name__ == "__main__":
