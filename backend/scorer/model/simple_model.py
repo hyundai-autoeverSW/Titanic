@@ -36,8 +36,8 @@ PARAMS = dict(
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
-    closed_retrievable=True,                        # 막힌 구역의 차를 꺼낼 수 있는가 (MODEL.md Q2)
-    delay_pushes_followers=False,                   # 출고 지연 때 뒤따르는 차도 밀리는가 (MODEL.md Q3)
+    closed_retrievable=False,                       # 막힌 구역의 차를 기간 중에 꺼낼 수 있는가. 못 꺼낸다 (2026-12-18 재원)
+    delay_pushes_followers=False,                   # 출고 지연 때 뒤따르는 차도 밀리는가. 첫 count 대만 늦는다 (2026-12-18 재원)
     load_start_s=None,                              # None 이면 운항 계획의 가장 이른 load_start_s
 )
 
@@ -245,7 +245,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     for m in sorted(moves, key=lambda m: m.get("order", 0)):
         a, b, vin = m.get("from_slot"), m.get("to_slot"), m.get("vin")
         ok = (a in yard.slot and b in yard.slot and occ.get(a) == vin and veh.get(vin, {}).get("state") == "PARKED"
-              and yard.slot[a]["lot"] == yard.slot[b]["lot"] and all(n not in occ for n in yard.nearer(a)) and fillable(b, base))
+              and yard.slot[a]["lot"] == yard.slot[b]["lot"] and all(n not in occ for n in yard.nearer(a)) and fillable(b, base)
+              and (p["closed_retrievable"] or a not in closed_at(closes, base)))        # 막힌 칸의 차는 꺼낼 수 없다
         if not ok:
             blocked += 1
             continue
