@@ -14,6 +14,8 @@ from app.main import app
 DEMO = Path(__file__).resolve().parents[1] / "data" / "demo"
 LEVELS = ["NONE", "SMALL", "MEDIUM", "LARGE"]
 SUMMARY_KEYS = {"relocations", "out_of_order", "blocked", "load_time_s", "exit_wait_avg_s", "exit_wait_max_s", "departures", "moved"}
+NULLABLE = {"exit_wait_avg_s", "exit_wait_max_s", "amr_distance_m"}   # 계산 서버가 셈하지 못하면 null (api.md, 9efae03)
+EXAMPLE = Path(__file__).resolve().parents[3] / "docs" / "dashboard" / "examples" / "order_request.json"   # develop 의 Unreal 요청 예시
 
 
 @pytest.fixture(scope="module")
@@ -41,7 +43,8 @@ def test_evaluate_shape(client, m3, level):
     body = r.json()
     assert body["level"] == level
     assert SUMMARY_KEYS <= set(body["summary"])
-    assert all(isinstance(body["summary"][k], int) for k in SUMMARY_KEYS)
+    assert all(isinstance(body["summary"][k], int) for k in SUMMARY_KEYS - NULLABLE)
+    assert all(k in body["summary"] and body["summary"][k] is None for k in NULLABLE)   # 빠지지 않고 null
     assert isinstance(body["moves"], list) and isinstance(body["assignments"], list)
     assert body["scorer_version"].startswith("scorer@")
     assert body["elapsed_ms"] < 2000                    # 단계 하나 2초 이하 (MODEL.md 목표)
@@ -102,3 +105,25 @@ def test_recommend_rule(client, results, want):
     """가짜 계산 서버(PR #8)와 같은 차례로 고른다."""
     r = client.post("/recommend", json=dict(events=[], results=results))
     assert r.status_code == 200 and r.json()["level"] == want
+
+
+def test_unreal_example(client):
+    """develop 의 api.md 예시 요청(closed_slots 범위 모양, layout, ships[].load_start_s, vehicles[].plan_off_s)을 받는다."""
+    m1 = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    r = client.post("/evaluate", json=dict(m1, level="NONE"))
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["exit_wait_avg_s"] is None
+
+
+def test_layout_mismatch(client):
+    m1 = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    m1["yard"]["layout"]["hash"] = "0000000000000000"
+    r = client.post("/evaluate", json=dict(m1, level="NONE"))
+    assert r.status_code == 400 and r.json()["code"] == "LAYOUT_MISMATCH" and r.json()["field"] == "yard.layout"
+
+
+def test_closed_slots_old_form(client, m3):
+    """예전 모양(칸 이름 글자)도 받는다."""
+    bad = copy.deepcopy(m3)
+    bad["yard"]["closed_slots"] = ["B1-001-1"]
+    assert client.post("/evaluate", json=bad).status_code == 200

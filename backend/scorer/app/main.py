@@ -34,9 +34,20 @@ VERSION = "0.1.0"
 log = logging.getLogger("scorer")
 app = FastAPI(title="scorer", version=VERSION, description="계산 서버: 대응안을 만들고 간이 모형으로 예상치를 낸다")
 
-# 간이 모형이 아직 추정하지 않는 칸. 명세 6.4 는 정수를 요구하고, null 허용은 PR #4 에 제안만 했다.
-# 정해지기 전까지 코어로 잰 기본 실행의 값(공장 출구에서 기다린 시간 평균 2.5초, 최대 65초)을 그대로 넣는다. 임시 값이다
-PLACEHOLDER = {"exit_wait_avg_s": 3, "exit_wait_max_s": 65}
+# 간이 모형이 셈하지 않는 칸. api.md(9efae03)대로 null 로 주고, 응답에서 빠지지 않게 한다. Unreal 은 '-' 로 보인다
+NULLABLE = ("exit_wait_avg_s", "exit_wait_max_s", "amr_distance_m")
+
+
+@lru_cache(maxsize=1)
+def layout_hash() -> tuple[int, str]:
+    """yard_slots.csv 의 칸 수와 판 hash. 줄마다 slot,x_m,y_m 과 줄바꿈을 이은 바이트(좌표는 파일에 적힌 글자 그대로)의 FNV-1a 64 (backend.md)"""
+    h, n = 0xcbf29ce484222325, 0
+    with open(ROOT / "data" / "yard_slots.csv", encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            n += 1
+            for b in (f"{r['slot']},{r['x_m']},{r['y_m']}" + "\n").encode("utf-8"):
+                h = ((h ^ b) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return n, f"{h:016x}"
 
 
 @lru_cache(maxsize=1)
@@ -106,22 +117,27 @@ def run(req: EvaluateRequest) -> dict:
     yard = get_yard()
     moves, assignments = planner.propose(body, yard)
     summary, _ = simple_model.evaluate(body, get_plan(body["yard"].get("plan_ref", "")), moves, assignments, yard=yard)
-    for k, v in PLACEHOLDER.items():
-        if summary.get(k) is None:
-            summary[k] = v
     return dict(summary=summary, moves=moves, assignments=assignments)
 
 
-@app.post("/evaluate", response_model=EvaluateResponse, response_model_exclude_none=True)
+@app.post("/evaluate", response_model=EvaluateResponse)
 async def evaluate(req: EvaluateRequest):
     started = time.perf_counter()
+    lay = req.yard.layout
+    if lay is not None and (lay.slots, lay.hash.lower()) != layout_hash():   # 칸 구조가 다르면 예상치가 엉뚱해진다 (backend.md)
+        n, h = layout_hash()
+        return error(400, "LAYOUT_MISMATCH", f"칸 구조가 계산 서버와 다릅니다(요청 {lay.slots}칸 {lay.hash}, 계산 서버 {n}칸 {h}).", "yard.layout")
     try:
         out = await run_in_threadpool(run, req)
     except Exception:                                   # 계산 중 오류는 500. 서버는 SCORER_ERROR 로 기록한다 (명세 4절)
         log.exception("evaluate 실패")
         return error(500, "INTERNAL", "계산 중 오류가 났습니다.")
-    return EvaluateResponse(level=req.level, scorer_version=scorer_version(),
+    resp = EvaluateResponse(level=req.level, scorer_version=scorer_version(),
                             elapsed_ms=round((time.perf_counter() - started) * 1000), **out)
+    body = resp.model_dump(mode="json", exclude_none=True)
+    for k in NULLABLE:                                  # 셈하지 못한 칸은 빼지 않고 null 로
+        body["summary"].setdefault(k, None)
+    return JSONResponse(content=body)
 
 
 @app.post("/recommend", response_model=RecommendResponse)
