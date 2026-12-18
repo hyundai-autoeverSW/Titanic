@@ -218,7 +218,7 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `from_slot`, `to_slot` | 어디서 어디로 |
 | `order` | 몇 번째로 옮기나 |
 
-같은 칸이나 같은 차가 두 번 나오면 안 된다. 재배치가 지켜야 할 조건(같은 주차장 안에서만 옮기기, 안쪽부터 채우기, 앞 차를 먼저 옮기기, 사용 불가 칸 피하기)은 [`api.md`](../dashboard/api.md)와 [`backend.md`](../dashboard/backend.md)에 있다. 지키지 않은 항목은 Unreal이 건너뛰고 `blocked`에 더한다.
+같은 칸이나 같은 차가 두 번 나오면 안 된다. 옮길 차의 앞(통로 쪽)을 다른 차가 막고 있으면 그 차도 함께 `moves`에 넣고, 먼저 옮길 차에 더 작은 `order`를 준다. 그래서 `summary.moved`는 고른 대수보다 클 수 있다(12/18 연창). 재배치가 지켜야 할 조건(같은 주차장 안에서만 옮기기, 안쪽부터 채우기, 앞 차를 먼저 옮기기, 사용 불가 칸 피하기)은 [`api.md`](../dashboard/api.md)와 [`backend.md`](../dashboard/backend.md)에 있다. 지키지 않은 항목은 Unreal이 건너뛰고 `blocked`에 더한다.
 
 ### 6.4 요약 숫자 (초안: 우린)
 
