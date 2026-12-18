@@ -1,9 +1,13 @@
 {
   "_note": "M1의 내용에 계산할 단계 하나를 더한다",
   "level": "MEDIUM",
-  "base_s": 21600,
+  "base_s": 36000,
   "yard": {
     "plan_ref": "production_plan.csv",
+    "layout": {
+      "slots": 12150,
+      "hash": "54e623adc5deb644"
+    },
     "next_seq": 1006,
     "slots": [
       {
@@ -28,6 +32,7 @@
         "seq": 1,
         "region": "미국",
         "ship": "S1",
+        "plan_off_s": 34800,
         "state": "PARKED"
       },
       {
@@ -35,6 +40,7 @@
         "seq": 5,
         "region": "유럽",
         "ship": "S2",
+        "plan_off_s": 35040,
         "state": "PARKED"
       },
       {
@@ -42,20 +48,38 @@
         "seq": 1001,
         "region": "유럽",
         "ship": "S2",
+        "plan_off_s": 35760,
         "state": "IN_TRANSIT"
       }
     ],
     "robots": {
       "B": 28,
       "C": 16
-    }
+    },
+    "closed_slots": [],
+    "ships": [
+      {
+        "ship": "S1",
+        "load_start_s": 0,
+        "departure_s": 57600,
+        "capacity": 10800,
+        "loaded": 1130
+      },
+      {
+        "ship": "S2",
+        "load_start_s": 57600,
+        "departure_s": 115200,
+        "capacity": 10800,
+        "loaded": 0
+      }
+    ]
   },
   "events": [
     {
       "type": "ZONE_CLOSED",
       "target": "A4",
       "amount": 1.0,
-      "start_s": 21600,
+      "start_s": 36000,
       "duration_s": 21600
     }
   ]

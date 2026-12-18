@@ -4,7 +4,7 @@
       "type": "ZONE_CLOSED",
       "target": "A4",
       "amount": 1.0,
-      "start_s": 21600,
+      "start_s": 36000,
       "duration_s": 21600
     }
   ],

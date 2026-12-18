@@ -65,7 +65,7 @@ Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소�
 | 400 | 양식이 틀리거나 값이 범위를 벗어남 | 오류 (아래) |
 | 404 | 그런 번호가 없음 | 오류 |
 | 409 | 같은 `Idempotency-Key`로 다른 내용이 옴. 또는 이미 실제값이 기록됨 | 오류 |
-| 429 | 기다리는 작업이 `JOB_QUEUE_MAX`를 넘음 | 오류 |
+| 429 | 기다리는 작업이 `JOB_QUEUE_MAX`를 넘음. 머리말 `Retry-After: 5`를 붙인다. Unreal은 그 초(1~30초) 뒤 같은 `Idempotency-Key`로 다섯 번까지 다시 보낸다(api.md) | 오류 |
 
 같은 `Idempotency-Key`로 같은 내용이 다시 오면 새로 만들지 않고 처음의 202와 M2를 그대로 돌려준다.
 
@@ -96,7 +96,7 @@ Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소�
 | 계산 서버의 답 | 서버가 하는 일 |
 | --- | --- |
 | 200 | 결과 저장. 단계는 `DONE` |
-| 400, 401, 500 | `FAILED`, `SCORER_ERROR` |
+| 400, 401, 500 | `FAILED`, `SCORER_ERROR`. 계산 서버 오류 본문의 `code`(예: 칸 구조가 다르면 `LAYOUT_MISMATCH`)는 로그에 남긴다 |
 | 503 (바쁨) | 잠시 뒤 다시 보냄. 횟수 상한은 정해지지 않았다 |
 | `SCORER_TIMEOUT_S`(기본 300초) 안에 답 없음 | `FAILED`, `TIMEOUT` |
 | 연결 안 됨 | `FAILED`, `SCORER_UNREACHABLE` |
@@ -144,13 +144,14 @@ M1의 `base_s`, `yard`, `events`에 `level`(계산할 단계) 하나를 더한�
 | `status` | 상태 | 단계들의 상태에서 계산한다. 아래 7 |
 | `jobs` | 목록 | 단계마다 `job_id`, `level`, `status`, 끝났으면 `summary`와 `assignments`, `moves`, 실패했으면 `failure_reason` |
 | `recommendation` | | 네 단계가 끝난 뒤 채워진다. `level`, `reason` |
+| `actual` | | M6으로 실제값을 받기 전에는 `null`, 받은 뒤에는 M6 본문 그대로 `{level, summary}` (12/18 재원과 합의) |
 
 ### M6 실제값 · [예시](examples/M6-actual.json)
 
 | 칸 | 형 | 뜻 |
 | --- | --- | --- |
 | `level` | 단계 | 사용자가 고른 단계 |
-| `summary` | 요약 숫자 | Unreal에서 끝까지 돌린 뒤의 값 |
+| `summary` | 요약 숫자 | Unreal에서 끝까지 돌린 뒤의 값. 예상치와 달리 `null`이 없고 늘 숫자다 |
 
 ### M7 추천 요청 · [예시](examples/M7-recommend-request.json), M8 추천 · [예시](examples/M8-recommend-response.json)
 
@@ -176,8 +177,12 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `type` | 대상 | 세기 | 예 |
 | --- | --- | --- | --- |
 | `ZONE_CLOSED` 야적장 사용 불가 | `target`: 구역 하나 (`A4`) | `amount`: 막는 열의 비율 0.25, 0.5, 0.75, 1 | A4 구역 전체, 6시간 |
-| `AMR_FAULT` AMR 고장 | `targets`: AMR 1~3대 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 2시간 |
+| `AMR_FAULT` AMR 고장 | `targets`: AMR 1~3대 (`AMR-B17`) | 없음 | AMR-B17 외 2대, 3시간 |
 | `DELIVERY_DELAY` 출고 지연 | `target`: 공장 `F1`~`F5`, `count`: 1~100대 | `delay_s`: 늦어지는 초 | F2 38대, 2시간 지연 |
+
+- 시작 시각: Unreal 입력 창에서 지금, 1·2·3·6시간 뒤 가운데 고른다. `start_s = base_s + 고른 값`이고 기간은 `start_s`부터 센다. 그 전에는 예정이다(develop d454bde).
+- 야적장 사용 불가: 막힌 칸에는 새로 세울 수 없고, 서 있던 차도 꺼내 싣지 못한다. 풀리는 시각 뒤에 다시 쓴다. 그래서 막힌 칸의 차를 미리 옮기는 재배치는 `start_s` 전에 끝나야 한다. 사용 불가가 시작되면 그 칸의 차를 꺼내지도 그 칸으로 옮기지도 못하고, 그때까지 못 옮긴 재배치는 건너뛰어 `blocked`에 든다.
+- 출고 지연: `start_s` 뒤 그 공장에서 나오는 첫 `count`대만 `delay_s`만큼 늦게 나오고, 그 뒤 차는 계획대로 나온다.
 
 나중에 볼 종류. 화면 입력이 아직 없다.
 
@@ -191,15 +196,18 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 
 ### 6.2 대기장 상태 (초안: 재원)
 
+12/18 재원의 api.md(develop 8414304, 10ed66b)에서 확정한 모양이다.
+
 | 칸 | 담는 것 | 비고 |
 | --- | --- | --- |
-| `plan_ref` | 어느 생산계획서로 돌렸는가 | 계획서 전체를 보내지 않고 파일 이름으로 가리킨다 (`production_plan.csv`). 제안 |
-| `next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` | 그 뒤의 계획은 계획서에서 읽는다. 제안 |
-| `slots` | 빈칸이 아닌 칸만. `slot`, `state`, `vin` | `yard_slots.csv`의 칸 이름. 칸 목록은 `layout.json`에서 양쪽이 같은 규칙으로 푼다 |
-| `vehicles` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `state` | `vehicles.csv`의 칸 이름 |
-| `robots` | 인계 구역별 조 수 | 기본 `B` 28, `C` 16. 고장 난 조는 뺀 수 |
-| `closed_slots` | 사용 불가인 칸 목록 | 재배치가 이 칸을 고르지 않게 한다. 제안(재원) |
-| `ships` | 운항 계획. `ship`, `departure_s`, `capacity`, `loaded`(실린 대수) | Unreal은 `sim/sailing_plan.csv`를 읽는다. 제안(재원) |
+| `plan_ref` | 어느 생산계획서로 돌렸는가 (`production_plan.csv`) | 계획서 전체를 보내지 않는다. 계산 서버는 저장소의 `backend/scorer/data/demo/production_plan.csv`를 쓴다(Unreal과 같은 파일) |
+| `layout` | 칸 구조 판 `{"slots": 12150, "hash": "..."}` | 칸 구조 파일은 싣지 않고 계산 서버가 저장소의 `yard_slots.csv`, `yard_access.csv`를 쓴다. `hash`가 다르면 계산 서버는 400 `LAYOUT_MISMATCH`로 거절한다. 셈하는 법은 [`backend.md`](../dashboard/backend.md) |
+| `next_seq` | 아직 공장을 나오지 않은 첫 차의 `seq` | 그 뒤의 계획은 계획서에서 읽는다 |
+| `slots` | 빈칸이 아닌 칸만. `slot`, `state`, `vin` | `yard_slots.csv`의 칸 이름 |
+| `vehicles` | 공장을 나왔고 아직 실리지 않은 차. `vin`, `seq`, `region`, `ship`, `plan_off_s`, `state` | `plan_off_s`는 생산계획서의 공장 출고 계획 시각. 없으면 실제로 나온 시각 |
+| `robots` | 인계 구역별 조 수 | 기본 `B` 28, `C` 16. 고장 난 조는 뺀 수. AMR별 배터리는 싣지 않는다 |
+| `closed_slots` | `base_s`에 이미 사용 불가인 칸. `{"zone": "B5", "columns": [1, 56], "until_s": 43200}`처럼 구역, 이어진 열 범위(양 끝 포함), 풀리는 시각 | 끝까지 막혀 있으면 `until_s`가 `null`. 칸 하나하나를 적으면 구역 전체를 막을 때 2,000칸이 넘어서 묶었다 |
+| `ships` | 운항 계획. `ship`, `load_start_s`(선적 시작), `departure_s`(출항), `capacity`(실을 수 있는 대수), `loaded`(이미 실린 대수) | `departure_s`까지 실리지 않은 그 배의 차가 있으면 지연이다. 시각은 아직 임시 |
 
 ### 6.3 칸 배정과 재배치 (초안: 연창)
 
@@ -229,13 +237,15 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `relocations` | 선적 때 앞을 막은 차를 옮겨 세운 횟수 | 회 |
 | `out_of_order` | 차례를 어기고 실은 차 | 대 |
 | `blocked` | 배정한 칸에 세울 수 없어 기본 규칙으로 넘긴 차 | 대 |
-| `load_time_s` | 선적을 시작해서 마칠 때까지 | 초 |
+| `load_time_s` | `base_s`부터 마지막 대상 차가 배에 실린 시각까지 | 초 |
 | `exit_wait_avg_s`, `exit_wait_max_s` | 공장 출구에서 기다린 시간 | 초 |
 | `departures` | 출항 횟수 | 회 |
 | `moved` | 대응안이 재배치한 차 | 대 |
 | `ships` | 배마다 `ship`, `planned_s`, `expected_s`, `on_time`. 제안(재원) | |
 | `amr_work_s` | 재배치에 로봇이 쓴 시간의 합. 제안(재원) | 초 |
 | `amr_distance_m` | 모든 로봇이 `base_s`부터 움직인 거리의 합. 제안(재원) | m |
+
+계산 서버의 예상치에서는 `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m` 셋만 `null`이 될 수 있다(간이 모형으로 맞히기 어려움). Unreal은 "-"로 보인다. 다른 칸은 늘 숫자이고, M6 실제값에는 `null`이 없다(12/18 우린 제안, 재원 확인, develop 10ed66b).
 
 재는 방법은 [`backend.md`](../dashboard/backend.md)의 "요약 숫자를 재는 방법"을 따른다. 계산 서버의 예상치도 같은 정의로 낸다. 단축 시간은 `NONE`의 `load_time_s`에서 그 단계의 `load_time_s`를 뺀 값이다(Unreal이 계산한다).
 
@@ -269,4 +279,12 @@ Unreal은 1초마다 조회하고, 30초 안에 네 단계가 끝나지 않으�
 | `SCORER_TIMEOUT_S` | `.env.example` 기본 300초 | **30초와 맞지 않는다.** 줄여야 한다 |
 | `JOB_MAX_CONCURRENCY` | 2 | 2이면 네 단계가 두 번에 나뉘어 돈다 |
 
-계산 시간을 재기 전의 가정: 동시에 2개씩 돌면 단계 계산 두 차례와 추천 한 번, 세 차례가 이어진다. 한 차례가 9초를 넘으면 30초를 넘긴다(계산). 계산 시간을 잰 뒤 셋 가운데 무엇을 바꿀지 정한다.
+30초 안에 끝나려면 한 단계의 계산 시간이 이만큼 안이어야 한다(계산, 추천과 네트워크 시간은 뺐다).
+
+| `JOB_MAX_CONCURRENCY` | 단계 계산이 이어지는 차례 | 한 단계 상한 |
+| --- | --- | --- |
+| 1 | 4 | 7.5초 |
+| 2 | 2 | 15초 |
+| 4 | 1 | 30초 |
+
+계산 서버가 실제로 동시에 몇 개를 처리하는지(워커 수, 코어 수)에 따라 2나 4로 올려도 빨라지지 않을 수 있다. 잰 값: 가짜 계산 서버 한 단계 약 3초(도현, 70% 찬 야적장), 진짜 계산 서버 틀 5~75 ms(우린, `propose()` 붙이기 전). 연창이 `propose()`를 붙인 뒤 다시 재서 정한다.

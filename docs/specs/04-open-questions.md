@@ -8,17 +8,21 @@
 - 시연 이벤트는 `ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY`. 배 지연은 나중에 본다
 - 운항 계획은 `sim/sailing_plan.csv`로 Unreal이 읽는다
 - 대시보드는 재원, 결과 보고서 화면과 가짜 계산 서버는 도현이 맡는다
+- `yard.layout`, `closed_slots`, `ships`, `vehicles[].plan_off_s`는 재원의 api.md(develop 8414304) 모양으로 확정
+- 예상치의 `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m`은 `null`을 허용한다. Unreal은 "-"로 보인다 (develop 10ed66b)
+- 조회 응답(M5)에 `actual`. 429에는 `Retry-After`
+- 계산 서버는 Python (연창, 우린)
+- 재배치에서 앞 차가 막고 있으면 같이 옮기고 먼저 옮길 차에 작은 `order` (연창)
 
 ## 먼저 정할 것
 
-- [ ] 시간 예산. Unreal은 30초를 기다리는데 `SCORER_TIMEOUT_S` 기본은 300초다. 계산 한 번의 시간을 재고 정한다 (지우, 연창)
+- [ ] 시간 예산. Unreal은 30초를 기다리는데 `SCORER_TIMEOUT_S` 기본은 300초다. 한 단계 상한은 `JOB_MAX_CONCURRENCY`가 1이면 7.5초, 2이면 15초다(인터페이스 명세 8절). `propose()`를 붙인 뒤 재고 정한다 (지우, 연창)
 - [ ] 무대응의 정의, 절약 시간이 무엇의 시간인지. Unreal 임시 값은 `load_time_s`의 차이 (우린, 모두)
-- [ ] 출고 지연을 계산하는 데 필요한 차마다의 출고 예정 시각(`plan_off_s`). 닫힌 PR #3에 있던 칸이고 develop의 생산계획서 양식에는 없다 (재원, 우린)
-- [ ] 재원의 제안을 확정할지: `yard.closed_slots`, `yard.ships`, 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m` (지우, 우린, 연창)
+- [ ] 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m`을 확정할지. 아직 제안이다 (지우, 우린, 연창)
 
 ## 만들면서 정할 것
 
-- [ ] 계산 서버의 언어, 계산 한 번에 걸리는 시간 (우린, 연창)
+- [ ] 계산 한 번에 걸리는 시간 (연창, 우린)
 - [ ] 추천의 기준 (연창, 우린, 모두)
 - [ ] 일부 단계만 실패했을 때 요청의 상태와 추천 여부. Unreal은 실패한 카드만 따로 그린다 (지우, 연창)
 - [ ] 대기장 상태 한 건의 크기(Unreal 추정 1~2 MB)와, 서버가 통째로 저장할지 (지우)

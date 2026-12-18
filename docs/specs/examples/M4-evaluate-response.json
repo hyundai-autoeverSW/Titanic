@@ -14,24 +14,24 @@
   "assignments": [
     {
       "seq": 1006,
-      "slot": "B4-012-8"
+      "slot": "B4-012-5"
     },
     {
       "seq": 1007,
-      "slot": "B4-013-8"
+      "slot": "B4-013-5"
     }
   ],
   "moves": [
     {
       "vin": "KMTGV9EA8TU001000",
       "from_slot": "B3-117-1",
-      "to_slot": "B5-041-8",
+      "to_slot": "B5-041-5",
       "order": 1
     },
     {
       "vin": "KMHR381A7TU001000",
       "from_slot": "B3-117-2",
-      "to_slot": "B5-040-8",
+      "to_slot": "B5-040-5",
       "order": 2
     }
   ],
