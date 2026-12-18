@@ -13,12 +13,15 @@
 - 조회 응답(M5)에 `actual`. 429에는 `Retry-After`
 - 계산 서버는 Python (연창, 우린)
 - 재배치에서 앞 차가 막고 있으면 같이 옮기고 먼저 옮길 차에 작은 `order` (연창)
-- 시간 예산: `SCORER_TIMEOUT_S` 10초, `JOB_MAX_CONCURRENCY` 2. 연창이 잰 `/evaluate` 한 번은 최대 0.18초(PR #12, 시연 데이터) (지우)
+- 시간 예산: `SCORER_TIMEOUT_S` 10초, `JOB_MAX_CONCURRENCY` 2. 연창이 잰 `/evaluate` 한 번은 보통 0.3~0.4초, 최대 2.1초(대응안 v2, PR #12, 시연 데이터) (지우)
 
 ## 먼저 정할 것
 
 - [ ] 무대응의 정의, 절약 시간이 무엇의 시간인지. Unreal 임시 값은 `load_time_s`의 차이 (우린, 모두)
 - [ ] 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m`을 확정할지. 아직 제안이다 (지우, 우린, 연창)
+
+- [ ] 폐쇄가 끝까지(`duration_s`가 `null`) 이어져 차가 갇히면 `load_time_s`가 약 10^12초로 나온다(연창 측정). `load_time_s`는 `null`이 안 되는 칸이라 어떻게 낼지 정해야 한다 (우린, 연창, 재원)
+- [ ] 시연 데이터 불일치: `sailing_plan.csv`는 S1 출항 57,600·용량 10,800인데 `initial_yard.json`의 `ships`는 옛 값(158,400·1,452) (우린, 재원)
 
 ## 만들면서 정할 것
 
