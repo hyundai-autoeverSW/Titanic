@@ -264,6 +264,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
 
     blocked = moved = 0
     amr_work = 0.0
+    move_work = {}                                  # 인계 구역 -> 재배치에 로봇이 쓰는 시간. 기준 시각부터 그 구역 로봇의 일로 잡는다
     for m in sorted(moves, key=lambda m: m.get("order", 0)):
         a, b, vin = m.get("from_slot"), m.get("to_slot"), m.get("vin")
         ok = (a in yard.slot and b in yard.slot and occ.get(a) == vin and veh.get(vin, {}).get("state") == "PARKED"
@@ -272,7 +273,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         if not ok:
             blocked += 1
             continue
-        amr_work += move_time(yard, a, b, p)
+        t_move = move_time(yard, a, b, p)
+        amr_work += t_move
+        hub_m = p["hub_of_lot"][yard.slot[a]["lot"]]
+        move_work[hub_m] = move_work.get(hub_m, 0.0) + t_move
         del occ[a]
         occ[b] = vin
         where[vin] = b
@@ -380,9 +384,15 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     moved_out = relocations_in(yard, occ, lambda v: target.get(v, (NOT_TARGET, None, 0))[0])
     reloc_time = {}
     reloc_count = {}
+    spare = {}                                      # 주차장 -> 옮겨 세울 때 갈 칸 (기본 채움 차례로 처음 비어 있고 안쪽이 찬 칸)
+    for k in yard.order:
+        lot = yard.slot[k]["lot"]
+        if lot not in spare and k not in occ and all(d in occ for d in yard.deeper(k)):
+            spare[lot] = k
     for sl, r in moved_out:
         key = (p["hub_of_lot"][yard.slot[sl]["lot"]], r)
-        reloc_time[key] = reloc_time.get(key, 0.0) + move_time(yard, sl, sl, p)
+        to = spare.get(yard.slot[sl]["lot"], sl)    # 줄임: 옮길 때마다 같은 칸까지의 거리로 본다
+        reloc_time[key] = reloc_time.get(key, 0.0) + move_time(yard, sl, to, p)
     for v, (r, _, _) in target.items():
         key = (p["hub_of_lot"][yard.slot[where[v]]["lot"]], r)
         reloc_count[key] = reloc_count.get(key, 0) + 1
@@ -404,7 +414,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     pending = sorted((t_in, veh.get(v, {}).get("seq", 0), v) for v, (_, _, t_in) in target.items())
     ready = {}                                      # (지역 차례, 인계 구역) -> 힙 [(seq, 차)]
     held = []                                       # 막힌 칸이라 기다리는 차 [(풀리는 시각, seq, 차)]
-    hub_t = {h: load_start for h in robots}
+    hub_t = {}
+    for h in robots:                              # 재배치는 기준 시각부터 선적 조가 한다. 선적 시작 전에 끝나면 영향이 없다
+        busy_until = finish(base, move_work.get(h, 0.0), h, robots, fault_list, every.get(h, 0.0), p.get("loaders", {}).get(h)) if move_work.get(h) else base
+        hub_t[h] = max(load_start, busy_until)
     ship_t = {k: load_start for k in ships}
     deck_pos = {k: s.get("loaded", 0) for k, s in ships.items()}
     deck_total = sum(lv[1] for lv in p["deck"])
