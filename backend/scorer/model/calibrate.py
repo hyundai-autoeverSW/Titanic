@@ -53,7 +53,7 @@ def main():
     t_fixed = statistics.median(resid) if resid else p["t_fixed"]
 
     start = time.perf_counter()
-    summary, detail = M.evaluate(req, plan, yard=yard, params=dict(t_fixed=t_fixed))
+    summary, detail = M.evaluate(req, plan, yard=yard, params=dict(t_fixed=t_fixed, rolling_loading=False))   # 코어 측정 도구는 한 번만 싣는다
     took = time.perf_counter() - start
 
     loaded = [r for r in rows if float(r["t_loaded"]) > 0]
@@ -69,7 +69,7 @@ def main():
     line("S1 마지막 (s)", core_done["S1"], model_done.get("S1", 0))
     line("S2 마지막 (s)", core_done["S2"], model_done.get("S2", 0))
     line("선적 시간 (s)", core_end - base, summary["load_time_s"])
-    print(f"모형 계산 {took * 1000:.0f} ms. 남긴 조 {detail['reserve']}. 지역별: {detail['phases']}")
+    print(f"모형 계산 {took * 1000:.0f} ms. 남긴 조 {detail['reserve']}. 배별 대상 {detail['targets_by_ship']}")
 
 
 if __name__ == "__main__":
