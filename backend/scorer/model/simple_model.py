@@ -100,9 +100,22 @@ def window(e):
 
 
 def closures(yard, events, extra):
-    """ZONE_CLOSED: 구역의 열을 열 번호 차례로 amount 비율만큼, start_s 부터 duration_s 동안 막는다 (backend.md).
-    yard.closed_slots 는 이벤트 전부터 막힌 칸으로 보고 계속 막는다."""
-    out = [(set(extra or []), 0, FOREVER)] if extra else []
+    """막힌 칸 목록 [(칸 집합, 시작, 끝)].
+    yard.closed_slots 는 base_s 에 이미 막힌 칸(api.md): {"zone", "columns": [처음, 끝](양 끝 포함), "until_s"(끝까지면 null)}.
+    예전 모양인 칸 이름 글자도 받는다(끝까지 막힘).
+    ZONE_CLOSED 는 구역의 열을 열 번호 차례로 amount 비율만큼, start_s 부터 duration_s 동안 막는다 (backend.md)."""
+    out = []
+    names = set()
+    for c in extra or []:
+        if isinstance(c, str):
+            names.add(c)
+            continue
+        lo, hi = (c.get("columns") or [0, 10 ** 6])[:2]
+        until = c.get("until_s")
+        slots = {k for k, s in yard.slot.items() if s["zone"] == c.get("zone") and lo <= s["column"] <= hi}
+        out.append((slots, -FOREVER, FOREVER if until is None else until))
+    if names:
+        out.append((names, -FOREVER, FOREVER))
     for e in events:
         if e.get("type") == "ZONE_CLOSED":
             cols = sorted({s["column"] for s in yard.slot.values() if s["zone"] == e["target"]})
