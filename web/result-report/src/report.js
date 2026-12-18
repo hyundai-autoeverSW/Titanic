@@ -293,27 +293,57 @@ export function movesCsv(model) {
 // ---------------------------------------------------------------- HTML
 
 export const REPORT_STYLE = `
+/* 팀 대시보드 테마(docs/dashboard/README.md "테마")를 흰 바탕으로 옮긴 것. 배치와 숫자 강조는 docs/dashboard/html/f4_summary.html.
+   강조색 선, 패널 왼쪽 세로선 3px, 결과 요약 위쪽 선 3px, 버튼 규칙, 지역 색은 같고, 글자색만 흰 바탕에서 읽히게 짙게 했다.
+   스타일은 여기 한 곳이다 (페이지와 "HTML 내보내기" 파일이 같이 쓴다) */
+:root{--page:#F3F5F8;--sheet:#FFFFFF;--accent:#FFB300;--accent-text:#9A6700;--text:#1A1F27;--sub:#5F6B7A;--line:#E3E6EA;
+ --ok:#1B7F4B;--bad:#C62828;--soft:#8A5A00;--card:#FFF8E6;--us:#4F8EF7;--eu:#22A77A;--me:#DB7A26}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:#FFFFFF;color:#1A1F27;font-family:Pretendard,"Malgun Gothic",sans-serif;font-size:14px;
- font-feature-settings:"tnum";padding:32px 0}
-.sheet{max-width:1420px;margin:0 auto;padding:26px 34px;border-top:3px solid #FFB300;background:#FFFFFF}
-h1{font-size:22px;font-weight:700;letter-spacing:1.5px;color:#9A6700}
-h2{font-size:15px;font-weight:700;letter-spacing:1.5px;color:#9A6700;margin:30px 0 10px;padding-left:10px;border-left:3px solid #FFB300}
+body{background:var(--page);color:var(--text);font-family:Pretendard,"Pretendard Variable","Malgun Gothic","Apple SD Gothic Neo",sans-serif;
+ font-size:14px;font-feature-settings:"tnum";padding:32px 16px;min-height:100vh}
+/* 결과 요약: 바탕 위에 위쪽 강조색 선 3px */
+.sheet{max-width:1420px;margin:0 auto;padding:26px 34px;border-top:3px solid var(--accent);background:var(--sheet);
+ box-shadow:0 1px 3px rgba(16,24,40,.08)}
+h1{font-size:22px;font-weight:700;letter-spacing:1.5px;color:var(--accent-text)}
+/* 패널 제목: 왼쪽 세로선 3px */
+h2{font-size:15px;font-weight:700;letter-spacing:1.5px;color:var(--accent-text);margin:30px 0 10px;padding:2px 0 2px 10px;border-left:3px solid var(--accent)}
+h2 .meta{letter-spacing:0;font-weight:600}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap}
-.mut{color:#5F6B7A}
-.meta{font-size:13px} .meta b{color:#1A1F27}
+.mut{color:var(--sub)}
+.meta{font-size:13px} .meta b{color:var(--text)}
+/* 큰 숫자 셋 (f4) */
 .cards{display:flex;gap:14px;margin-top:20px}
-.card{flex:1;border-top:3px solid #FFB300;background:#FFF8E6;padding:12px 16px}
-.card .k{font-size:12.5px;color:#5F6B7A} .card .v{font-size:30px;font-weight:700} .card .s{font-size:12.5px;color:#8A5A00;min-height:1em}
+.card{flex:1;border-top:3px solid var(--accent);background:var(--card);padding:12px 16px}
+.card .k{font-size:12.5px;color:var(--sub)} .card .v{font-size:30px;font-weight:700;color:var(--text);line-height:1.3}
+.card .s{font-size:12.5px;color:var(--soft);min-height:1em}
+/* 무대응·예측값·실제값 비교표 (f4) */
 table{width:100%;border-collapse:collapse;margin-top:12px}
-th{text-align:left;font-weight:500;color:#5F6B7A;font-size:12.5px;padding:0 8px 8px}
-td{padding:11px 8px;font-size:14px;border-top:1px solid #E3E6EA;white-space:nowrap}
-th.act{color:#9A6700} td.act{font-size:15px;font-weight:700} td.err{font-size:13px;color:#5F6B7A} td.vs{font-size:13.5px;color:#8A5A00}
+th{text-align:left;font-weight:500;color:var(--sub);font-size:12.5px;padding:0 8px 8px}
+td{padding:11px 8px;font-size:14px;border-top:1px solid var(--line);white-space:nowrap}
+th.act{color:var(--accent-text)} td.act{font-size:15px;font-weight:700;color:var(--text)}
+td.err{font-size:13px;color:var(--sub)} td.vs{font-size:13.5px;color:var(--soft)}
 .list td{padding:7px 8px;font-size:13px}
-.ok{color:#1B7F4B} .bad{color:#C62828}
+.list tbody tr:hover td{background:#FAFBFC}
+.ok,td.act.ok{color:var(--ok)} .bad,td.act.bad{color:var(--bad)} td.act.mut{color:var(--sub)}
 .note{margin-top:10px;font-size:13px}
 .foot{margin-top:28px;font-size:12.5px}
-@media print{body{padding:0}.sheet{max-width:none}}
+/* 수출 지역 (색과 함께 미국, 유럽, 중동 글자를 쓴다) */
+.region-us{color:var(--us)} .region-eu{color:var(--eu)} .region-me{color:var(--me)}
+/* 버튼: 테두리 1px 40%, 모서리 2px. 켜진 것은 강조색 테두리와 강조색 25% 바탕, 주 버튼은 강조색 바탕에 검은 글자 */
+.toolbar{max-width:1420px;margin:0 auto 12px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.toolbar button{font:inherit;font-size:13px;color:var(--text);background:var(--sheet);
+ border:1px solid rgba(26,31,39,.4);border-radius:2px;padding:7px 14px;cursor:pointer}
+.toolbar button:hover,.toolbar button:focus-visible{border-color:var(--accent);background:rgba(255,179,0,.25);outline:none}
+.toolbar button.primary{background:var(--accent);border-color:var(--accent);color:#111;font-weight:700}
+/* 인쇄, PDF 저장: 흰 종이에 맞춘다 */
+@media print{
+ body{background:#fff;padding:0;min-height:0}
+ .sheet{max-width:none;padding:0;box-shadow:none}
+ .card{break-inside:avoid}
+ h2{break-after:avoid}
+ tr{break-inside:avoid}
+ .toolbar{display:none}
+}
 `;
 
 function td(text, cls = '') {
