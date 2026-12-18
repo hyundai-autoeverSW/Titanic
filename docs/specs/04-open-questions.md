@@ -13,10 +13,10 @@
 - 조회 응답(M5)에 `actual`. 429에는 `Retry-After`
 - 계산 서버는 Python (연창, 우린)
 - 재배치에서 앞 차가 막고 있으면 같이 옮기고 먼저 옮길 차에 작은 `order` (연창)
+- 시간 예산: `SCORER_TIMEOUT_S` 10초, `JOB_MAX_CONCURRENCY` 2. 연창이 잰 `/evaluate` 한 번은 최대 0.18초(PR #12, 시연 데이터) (지우)
 
 ## 먼저 정할 것
 
-- [ ] 시간 예산. Unreal은 30초를 기다리는데 `SCORER_TIMEOUT_S` 기본은 300초다. 한 단계 상한은 `JOB_MAX_CONCURRENCY`가 1이면 7.5초, 2이면 15초다(인터페이스 명세 8절). `propose()`를 붙인 뒤 재고 정한다 (지우, 연창)
 - [ ] 무대응의 정의, 절약 시간이 무엇의 시간인지. Unreal 임시 값은 `load_time_s`의 차이 (우린, 모두)
 - [ ] 요약 숫자의 `ships`, `amr_work_s`, `amr_distance_m`을 확정할지. 아직 제안이다 (지우, 우린, 연창)
 
