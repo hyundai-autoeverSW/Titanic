@@ -72,17 +72,18 @@ Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소�
 
 4xx와 500의 본문은 모두 아래 오류 본문이다. 500의 `INTERNAL`과 다시 계산(`attempts`)은 TTN-29로 만드는 중이다(12/19).
 
-주소별 표의 "Unreal" 칸은 `develop` 9a4efc2의 Unreal 코드(`unreal/Source/Titanic/Dashboard/DashOrder.cpp`, `DashResult.cpp`)가 실제로 하는 일이다. 재원 님이 12/19에 500을 가짜 응답 대신 오류로 보이도록 바꾸겠다고 했고, 그 변경은 이 표에 아직 없다.
+주소별 표의 "Unreal" 칸은 `develop` e6e47e0(12/19 08:40)의 Unreal 코드(`unreal/Source/Titanic/Dashboard/DashOrder.cpp`, `DashResult.cpp`)가 실제로 하는 일이다. 625d158부터 Unreal은 서버가 번호를 보내면 가짜 응답으로 바꾸지 않고, 연결이 안 되거나 답이 없을 때만 가짜 응답을 쓴다.
 
 #### `POST /api/orders`
 
 | 번호 | 언제 | 본문 | Unreal |
 | --- | --- | --- | --- |
 | 202 | 접수함. 같은 `Idempotency-Key`로 같은 내용이 다시 오면 새로 만들지 않고 처음의 202와 M2를 그대로 돌려준다 | M2 | 조회를 시작한다 |
-| 400 | `Idempotency-Key` 머리말이나 꼭 있어야 할 칸이 없음(`MISSING_FIELD`), 값이 틀림(`INVALID_FIELD`) | 오류 | 요청을 실패로 두고 `message`를 보인다 |
+| 400 | `Idempotency-Key` 머리말이나 꼭 있어야 할 칸이 없음(`MISSING_FIELD`), 값이 틀림(`INVALID_FIELD`) | 오류 | 요청을 실패로 두고 대응안 카드 넷에 `요청 실패 · 계산하지 않음`, 오류 문구로 `message`를 보인다 |
 | 409 | 같은 `Idempotency-Key`로 다른 내용이 옴(`CONFLICT`) | 오류 | 400과 같다 |
 | 429 | 기다리는 작업이 너무 많음(`QUEUE_FULL`) | 오류 | `Retry-After`초(1~30초) 뒤 같은 키로 다시 보낸다. 다섯 번째에도 429면 400과 같다 |
-| 404, 500 | 404는 주소가 틀렸을 때만 난다. 500은 서버 내부 오류(`INTERNAL`) | 오류 | 연결이 안 된 것과 같이 가짜 응답을 쓴다 |
+| 404 | 주소가 틀렸을 때만 난다(`NOT_FOUND`) | 오류 | 400과 같다 |
+| 500 | 서버 내부 오류(`INTERNAL`) | 오류 | 400과 같고, 오류 문구는 `서버 오류 (500): ` 뒤에 `message` |
 | 번호 없음 | 연결이 안 되거나 5초 안에 답이 없음 | | 가짜 응답을 쓴다 |
 
 #### `GET /api/orders/{order_id}`
@@ -92,7 +93,7 @@ Unreal은 계산 서버를 직접 부르지 않는다. 계산 서버의 주소�
 | 200 | 조회함. 계산 중이어도 200이고, 진행은 본문의 `status`로 본다 | M5 | 단계 카드를 채우고, `DONE`이 될 때까지 1초마다 조회한다 |
 | 400 | `order_id`가 UUID 모양이 아님(`INVALID_FIELD`) | 오류 | 무시하고 계속 조회한다. 30초가 지나면 끝나지 않은 카드를 실패로 보인다 |
 | 404 | 그런 요청이 없음(`NOT_FOUND`) | 오류 | 400과 같다 |
-| 500 | 서버 내부 오류(`INTERNAL`) | 오류 | 400과 같다 |
+| 500 | 서버 내부 오류(`INTERNAL`) | 오류 | `서버 오류 (500). 다시 묻는 중`을 보이고 계속 조회한다. `message`는 보이지 않는다 |
 
 #### `POST /api/orders/{order_id}/jobs/{job_id}/attempts`
 
