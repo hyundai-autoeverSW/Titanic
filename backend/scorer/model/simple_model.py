@@ -249,7 +249,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     where = {vin: slot for slot, vin in occ.items()}
     closes = closures(yard, events, y.get("closed_slots"))
     fault_list = faults(events)
-    robots = dict(y.get("robots", {"B": 28, "C": 16}))
+    robots = dict(y.get("robots", {"B": 40, "C": 16}))   # 없으면 api.md 의 예(Unreal 83fc301 의 조 수)
     ships = {s["ship"]: dict(s) for s in y.get("ships", [])}
     sailing = {r["ship"]: r for r in read_csv(SAILING)} if SAILING.exists() else {}
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
@@ -281,9 +281,29 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         occ[b] = vin
         where[vin] = b
         moved += 1
+    # 칸 배정. 오는 중(reserved)인 차는 기준 시각에 그 칸 대신 배정 칸으로 가는 것으로 본다(backend.md: reserved 는 assignments 로).
+    # 줄임: 오는 중인 차는 처음부터 칸에 선 것으로 보므로(parked_at), 바뀐 칸까지의 이동 시간 차이는 셈하지 않는다
+    reserved = {s["vin"]: s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved" and occ.get(s["slot"]) == s["vin"]}
+    seq_vin = {v.get("seq"): vin for vin, v in veh.items() if v.get("seq") is not None}
     assign = {}
+    reassigned = 0
     for a in assignments:
-        assign[a.get("vin") or a.get("seq")] = a["slot"]
+        key = a.get("vin") or a.get("seq")
+        vin = key if key in reserved else seq_vin.get(key)
+        if vin in reserved:
+            old, new = reserved.pop(vin), a["slot"]
+            if new == old:
+                continue
+            if not fillable(new, base):             # 사용 불가, 찬 칸, 안쪽이 빈 칸은 받을 수 없다 (api.md)
+                blocked += 1
+                continue
+            del occ[old]
+            occ[new] = vin
+            where[vin] = new
+            reassigned += 1
+            continue
+        assign[key] = a["slot"]
+    detail["reassigned"] = reassigned
 
     # 4. 앞으로 나올 차. 출고 시각(지연 반영) + 이동 시간에 칸에 선다
     def ship_start(s):
