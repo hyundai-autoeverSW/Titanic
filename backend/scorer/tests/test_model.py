@@ -103,3 +103,23 @@ def test_moves_cost_load_time(yard):
     many, _ = M.evaluate(req, None, moves, yard=yard)
     assert many["moved"] == 100 and many["blocked"] == 0
     assert many["amr_work_s"] > 0 and many["load_time_s"] > none["load_time_s"]
+
+
+def test_reserved_assignment(yard):
+    """오는 중(reserved)인 차에 준 assignments 를 셈한다 (연창의 PR #12 리뷰). 빈 칸이면 그 칸으로, 받을 수 없는 칸이면 blocked."""
+    st = json.loads((ROOT / "data" / "demo" / "initial_yard.json").read_text(encoding="utf-8"))
+    y = json.loads(json.dumps(st["yard"]))
+    car = y["slots"][-1]                            # 마지막에 선 차를 오는 중으로 바꾼다
+    car["state"] = "reserved"
+    for v in y["vehicles"]:
+        if v["vin"] == car["vin"]:
+            v["state"] = "TO_SLOT"
+    taken = {s["slot"] for s in y["slots"]}
+    free = next(k for k in yard.order if k not in taken and all(d in taken for d in yard.deeper(k)))
+    req = dict(base_s=0, level="MEDIUM", yard=y, events=[])
+    _, keep = M.evaluate(req, None, yard=yard)
+    s, moved = M.evaluate(req, None, assignments=[dict(vin=car["vin"], slot=free)], yard=yard)
+    s2, refused = M.evaluate(req, None, assignments=[dict(vin=car["vin"], slot=y["slots"][0]["slot"])], yard=yard)
+    assert keep["reassigned"] == 0
+    assert moved["reassigned"] == 1 and s["blocked"] == 0
+    assert refused["reassigned"] == 0 and s2["blocked"] == 1      # 이미 차가 선 칸은 받을 수 없다
