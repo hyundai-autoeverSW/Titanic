@@ -50,6 +50,8 @@ Unreal 의 계산 코어(`FYardFlow`)를 그대로 돌리면 가장 정확하지
 
 지킨 `moves`의 수가 `moved`다. 이 단계는 정확히 셀 수 있다.
 
+오는 중(`reserved`)인 차에 준 `assignments`는 여기서 바로 적용한다. 그 차는 기준 시각에 원래 칸 대신 배정 칸에 선 것으로 보고, 받는 칸이 위 조건을 어기면 원래 칸에 둔 채 `blocked`에 1 을 더한다(backend.md "오는 중인 차는 `assignments`로 준다"). 바뀐 칸까지 가는 시간 차이는 셈하지 않는다(줄인 부분). 바꾼 수는 `detail.reassigned`에 남긴다.
+
 ### 4. 선적 시작까지 들어오는 차
 
 `base_s`부터 선적 시작 시각까지 공장을 나오는 차를 생산계획서에서 꺼낸다. `assignments`에 있으면 그 칸, 없으면 기본 채움 차례(`default_order`)에서 비고 막히지 않은 첫 칸에 세운다. 공장에서 칸까지 걸리는 시간은 평균 값(매개변수 `t_transit`)으로 둔다.
@@ -109,7 +111,7 @@ t_load = t_fixed                                   집기 3초 + 들기 2초 + �
 | 로봇 속도 | 들고 2.5 m/s, 빈 채 3.0 m/s, 칸 안 1.2 m/s | `layout.json` `yard.flow.robot` |
 | 고정 시간 | 집기 3초, 들기 2초, 제자리 90도 회전 5초(빈 채 3초) | 같은 곳 |
 | 칸 간격 | 5.6 m | `layout.json` `yard.slot.pitch` |
-| 조 수 | B 28, C 16 | `yard.robots` |
+| 조 수 | B 40, C 16 (Unreal 83fc301 전에는 B 28). 코어로 잰 값은 B 28 일 때 쟀다 | `yard.robots` |
 | 배 | 한 척 1,452대, 주갑판 156대, 위층 144대씩 9층 | `docs/simulation.md` |
 | `t_deck(층)`, 경사로 간격 | 아래 "코어로 잰 값" | `tools/measure_core.bat` |
 | `t_transit` | 공장을 나와 칸에 서기까지 평균 EV 503초, F1 359, F2 371, F3 302, F4 256, F5 287 | 같은 곳 |
