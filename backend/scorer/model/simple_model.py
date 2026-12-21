@@ -48,6 +48,9 @@ PARAMS = dict(
     rolling_loading=True,                           # 배마다 선적 시작부터 load_batch_s 마다 새로 선 차를 더 넣는다 (Unreal 9da9429)
     load_batch_s=1800,                              # 더 넣는 간격 (Unreal: 30분)
     load_cutoff_h=2.0,                              # 선적 마감: 출항 이 시간 전 (Unreal LoadCutoffHours)
+    # 재배치 전용 조 {"B": n, "C": m}. None 이면 지금 Unreal 처럼 선적 조가 재배치도 한다.
+    # 팀이 정하기 전의 시험용(2026-12-21, 재원 정리 2번): 켜면 그 조는 기준 시각부터 재배치만 하고 선적·주차 조에서 빠진다
+    reloc_pairs=None,
 )
 
 
@@ -251,6 +254,12 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     closes = closures(yard, events, y.get("closed_slots"))
     fault_list = faults(events)
     robots = dict(y.get("robots", {"B": 40, "C": 16}))   # 없으면 api.md 의 예(Unreal 83fc301 의 조 수)
+    # 재배치 전용 조는 선적·주차 조에서 뺀다. 구역마다 한 조는 선적에 남긴다.
+    # 줄임: AMR 고장은 남은 선적·주차 조에서만 빠진다고 본다
+    reloc_pairs = {h: min(int(n), robots.get(h, 0) - 1) for h, n in (p.get("reloc_pairs") or {}).items()}
+    reloc_pairs = {h: n for h, n in reloc_pairs.items() if n > 0}
+    for h, n in reloc_pairs.items():
+        robots[h] -= n
     ships = {s["ship"]: dict(s) for s in y.get("ships", [])}
     sailing = {r["ship"]: r for r in read_csv(SAILING)} if SAILING.exists() else {}
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
@@ -426,19 +435,29 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
 
     # 7. 시간. 한 대씩 싣는다. 줄에서 지금 차례인 지역의 차 가운데, 로봇이 먼저 비는 인계 구역의 차를 고른다(코어의 PumpLoading).
     #    인계 구역은 선적 조 수만큼 나눠 일하는 하나의 덩어리로 보고(hub_t), 배는 층마다의 경사로 간격으로 한 대씩 받는다(ship_t)
-    def earliest(v):
+    def earliest(v, now):
+        """차를 꺼낼 수 있는 시각. now 에 막혀 있는 폐쇄(a <= now < b)만 본다. 나중에 막힐 칸의 차는 막히기 전에 꺼낼 수 있다
+        (연창의 PR #6 리뷰, 2026-12-21). 줄에 넣을 때와 꺼내기 시작할 때 두 번 본다"""
         if p["closed_retrievable"]:
             return -FOREVER
         sl = where[v]
-        return max([b for slots, a, b in closes if sl in slots and a < b] + [-FOREVER])   # 막힌 동안은 꺼낼 수 없다
+        return max([b for slots, a, b in closes if sl in slots and a <= now < b] + [-FOREVER])   # 막힌 동안은 꺼낼 수 없다
 
     pending = sorted((t_in, veh.get(v, {}).get("seq", 0), v) for v, (_, _, t_in) in target.items())
     ready = {}                                      # (지역 차례, 인계 구역) -> 힙 [(seq, 차)]
     held = []                                       # 막힌 칸이라 기다리는 차 [(풀리는 시각, seq, 차)]
     hub_t = {}
+    reloc_done = {}
     for h in robots:                              # 재배치는 기준 시각부터 선적 조가 한다. 선적 시작 전에 끝나면 영향이 없다
+        if h in reloc_pairs:                      # 재배치 전용 조가 있으면 그 조가 따로 하고 선적은 기다리지 않는다
+            reloc_done[h] = base + move_work.get(h, 0.0) / reloc_pairs[h]
+            hub_t[h] = load_start
+            continue
         busy_until = finish(base, move_work.get(h, 0.0), h, robots, fault_list, every.get(h, 0.0), p.get("loaders", {}).get(h)) if move_work.get(h) else base
+        reloc_done[h] = busy_until
         hub_t[h] = max(load_start, busy_until)
+    detail["reloc_pairs"] = reloc_pairs
+    detail["reloc_done_s"] = {h: round(t) for h, t in reloc_done.items()}   # 재배치가 끝나는 시각 (구역마다)
     ship_t = {k: load_start for k in ships}
     deck_pos = {k: s.get("loaded", 0) for k, s in ships.items()}
     deck_total = sum(lv[1] for lv in p["deck"])
@@ -450,8 +469,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         while pi < len(pending) and pending[pi][0] <= now:
             _, seq, v = pending[pi]
             pi += 1
-            if earliest(v) > now:
-                heapq.heappush(held, (earliest(v), seq, v))
+            if earliest(v, now) > now:
+                heapq.heappush(held, (earliest(v, now), seq, v))
                 continue
             r, _, _ = target[v]
             heapq.heappush(ready.setdefault((r, p["hub_of_lot"][yard.slot[where[v]]["lot"]]), []), (seq, v))
@@ -472,6 +491,10 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         hub = min(hubs, key=lambda h: hub_t[h])
         seq, v = heapq.heappop(ready[(r, hub)])
         queued -= 1
+        t0 = max(hub_t[hub], now)                   # 꺼내기 시작하는 때 막혀 있으면 풀릴 때까지 다시 기다린다
+        if earliest(v, t0) > t0:
+            heapq.heappush(held, (earliest(v, t0), seq, v))
+            continue
         _, ship, _ = target[v]
         level = deck_level(p["deck"], deck_pos[ship] % deck_total)        # 갑판이 차면 그 배의 갑판만 비운다 (9da9429)
         deck_pos[ship] += 1
