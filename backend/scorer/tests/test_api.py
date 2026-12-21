@@ -85,9 +85,11 @@ def test_recommend(client, m3):
     assert r.json()["level"] in LEVELS and r.json()["reason"]
 
 
-def _result(level, moved, load_time_s, late=None):
+def _result(level, moved, load_time_s, late=None, not_loaded=None):
     summary = dict(relocations=0, out_of_order=0, blocked=0, load_time_s=load_time_s, exit_wait_avg_s=3, exit_wait_max_s=65,
                    departures=0, moved=moved)
+    if not_loaded is not None:
+        summary["not_loaded"] = not_loaded
     if late is not None:
         summary["ships"] = [dict(ship=f"S{i + 1}", planned_s=100, expected_s=100, on_time=i >= late) for i in range(2)]
     return dict(level=level, summary=summary)
@@ -98,6 +100,9 @@ def _result(level, moved, load_time_s, late=None):
     ([_result("NONE", 0, 900, late=1), _result("SMALL", 30, 800, late=0), _result("MEDIUM", 10, 850, late=0)], "MEDIUM"),
     # 정시인 단계가 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
     ([_result("NONE", 0, 900, late=2), _result("SMALL", 30, 700, late=1), _result("MEDIUM", 10, 650, late=1)], "MEDIUM"),
+    # 늦는 배가 같으면 못 싣는 차가 적은 것. 덜 실어 선적이 빨리 끝나는 무대응을 고르지 않는다 (B1 끝까지 폐쇄)
+    ([_result("NONE", 0, 600, late=1, not_loaded=924), _result("SMALL", 0, 700, late=1, not_loaded=706),
+      _result("MEDIUM", 0, 700, late=1, not_loaded=706)], "SMALL"),
     # 배 정보가 없으면 선적이 가장 빨리 끝나는 것
     ([_result("NONE", 0, 900), _result("SMALL", 30, 700), _result("LARGE", 90, 700)], "SMALL"),
 ])

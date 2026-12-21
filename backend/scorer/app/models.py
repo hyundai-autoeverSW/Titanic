@@ -123,6 +123,7 @@ class Summary(Loose):
     ships: Optional[list[ShipResult]] = None
     amr_work_s: Optional[int] = None
     amr_distance_m: Optional[int] = None
+    not_loaded: Optional[int] = None                            # 끝까지 막힌 칸에 갇혀 못 싣는 차 (제안, 12-21 재원 동의: M4 summary 에만)
 
 
 class Assignment(BaseModel):
