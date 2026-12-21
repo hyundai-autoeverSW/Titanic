@@ -42,6 +42,10 @@ PARAMS = dict(
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
+    # 주차에 남기는 조의 기본값 (구역별). Unreal 은 주차 시간을 재서 정하는데(ParkingPairs) 시연 데이터에서 B 15, C 8 이 나온다
+    # (측정: api.md "B 15→10조, C 8→6조", 재원 12-21 덜 바꿈 B 13 = 기본 − 2). 없는 구역은 위 식(reserve)으로 셈.
+    # 모형의 식(t_park_mean 고정)으로는 B 12 가 나와 robots.park 를 Unreal 과 다른 기준으로 줄이게 된다 (#19 리뷰)
+    park_default={"B": 15, "C": 8},
     closed_retrievable=False,                       # 막힌 구역의 차를 기간 중에 꺼낼 수 있는가. 못 꺼낸다 (2026-12-18 재원)
     delay_pushes_followers=False,                   # 출고 지연 때 뒤따르는 차도 밀리는가. 첫 count 대만 늦는다 (2026-12-18 재원)
     load_start_s=None,                              # None 이면 배마다 운항 계획의 load_start_s
@@ -151,9 +155,13 @@ def robots_at(robots, fault_list, hub, t):
     return max(1, robots.get(hub, 0) - sum(1 for h, a, b in fault_list if h == hub and a <= t < b))
 
 
-def reserve(n, every):
-    """선적 중에도 주차에 남기는 조. 코어의 ParkingPairs 와 같은 식: max(min(8, 전체/2), 주차 시간 / 입고 간격 × 1.5).
+def reserve(n, every, hub=None):
+    """선적 중에도 주차에 남기는 조. park_default 에 구역이 있으면 그 값(Unreal 측정), 없으면
+    코어의 ParkingPairs 와 같은 식: max(min(8, 전체/2), 주차 시간 / 입고 간격 × 1.5).
     every 는 이 구역으로 차가 들어오는 간격(초). 들어오는 차가 없으면 아래 한계만."""
+    fixed = (PARAMS.get("park_default") or {}).get(hub)
+    if fixed:
+        return max(1, min(n - 1, fixed))
     floor = max(1, min(8, n // 2))
     if not every:
         return floor
@@ -167,7 +175,7 @@ def finish(start, work, hub, robots, fault_list, every, cap=None, park=None):
     t, left = start, work
     for nxt in cuts:
         n = robots_at(robots, fault_list, hub, t)
-        k = max(1, n - (reserve(n, every) if park is None else park))
+        k = max(1, n - (reserve(n, every, hub) if park is None else park))
         k = min(k, cap) if cap else k                 # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계 (MODEL.md)
         if left <= k * (nxt - t):
             return t + left / k
@@ -340,7 +348,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
             done_m = base + (move_count.get(hub_m, 0) // reloc_pairs[hub_m] + 1) * p["t_reloc_dedicated"]
         else:                                       # 선적 조가 옮긴다. 줄임: 고장과 주차 조의 변화는 보지 않고 선적 시작 전의 조 수로 나눈다
             n0 = robots.get(hub_m, 1)
-            k0 = max(1, n0 - (reserve(n0, 0) if park_of.get(hub_m) is None else park_of[hub_m]))
+            k0 = max(1, n0 - (reserve(n0, 0, hub_m) if park_of.get(hub_m) is None else park_of[hub_m]))
             k0 = min(k0, p.get("loaders", {}).get(hub_m) or k0)
             done_m = base + (move_work.get(hub_m, 0.0) + t_move) / k0
         if shuts_by(a, done_m):
@@ -443,7 +451,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     total = sum(robots.values()) or 1
     every = {h: (1.0 / (rate * n / total) if rate else 0.0) for h, n in robots.items()}
     detail.update(load_start_s=load_start, incoming=incoming, parked=len(occ),
-                  reserve={h: reserve(n, every[h]) for h, n in robots.items()})
+                  reserve={h: reserve(n, every[h], h) for h, n in robots.items()})
 
     # 5. 선적 줄. 배마다 선적 시작부터 마감(출항 load_cutoff_h 시간 전)까지 load_batch_s 마다, 그 배로 정해진 차 가운데
     #    칸에 선 차를 용량까지 줄에 넣는다(Unreal 9da9429 의 StartLoadingShip). 배가 비어 있는 차는 다음에 떠나는 배로.

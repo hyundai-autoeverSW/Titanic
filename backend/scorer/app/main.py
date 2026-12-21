@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import copy
 import csv
 import hmac
 import logging
@@ -22,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import planner
+from . import baseline, planner
 from . import robots as robot_rule
 from .models import EvaluateRequest, EvaluateResponse, RecommendRequest, RecommendResponse
 from .recommend import recommend as pick_recommendation
@@ -119,9 +120,12 @@ def run(req: EvaluateRequest) -> dict:
     plan = get_plan(body["yard"].get("plan_ref", ""))
     moves, assignments = planner.propose(body, yard)
     robots = None
+    if body["level"] == "NONE" and not moves and not assignments:
+        summary, _ = baseline.none_result(body, plan, yard, simple_model.evaluate)   # 다른 단계가 먼저 돌렸으면 그 결과
+        return dict(summary=copy.deepcopy(summary), moves=moves, assignments=assignments, robots=None)
     if body["level"] != "NONE":
-        # 기본 주차 조 수(Unreal 기본 규칙)를 알려고 대응 없이 한 번 돌린다. 단계 하나에 0.1초쯤 (2026-12-21, 시연 데이터)
-        _, base_detail = simple_model.evaluate(dict(body, level="NONE"), plan, yard=yard)
+        # 기본 주차 조 수를 알려고 대응 없이 한 번 돌린다. B1 끝까지 폐쇄에서 약 1초라 주문마다 한 번만 (baseline)
+        _, base_detail = baseline.none_result(body, plan, yard, simple_model.evaluate)
         rule = getattr(planner, "robots", None)
         if rule:                                        # 연창의 대응안 생성이 배분을 정하면 그쪽을 쓴다
             robots = rule(body, yard, moves, base_detail["reserve"])

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,7 +33,8 @@ class Loose(BaseModel):
 class Event(Loose):
     type: str
     target: Optional[str] = None
-    targets: Optional[list[str]] = None
+    # AMR 번호. 'AMR-' 뒤 첫 글자가 인계 구역이다(AMR-B17 → B). 다른 모양이면 400 (Unreal 콘솔이 고장 시간 "6"을 번호로 넣은 적이 있다, 2026-12-21)
+    targets: Optional[list[Annotated[str, Field(pattern=r"^AMR-[A-Za-z][0-9]+$")]]] = None
     amount: Optional[float] = None
     count: Optional[int] = None
     delay_s: Optional[float] = None

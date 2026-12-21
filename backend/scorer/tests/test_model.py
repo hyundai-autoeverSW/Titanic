@@ -16,8 +16,10 @@ def yard():
     return M.Yard()
 
 
-def test_fault_only_during_window():
-    """AMR 고장은 기간 동안만 조를 줄인다. 같은 일이라도 고장이 겹치면 늦게 끝난다."""
+def test_fault_only_during_window(monkeypatch):
+    """AMR 고장은 기간 동안만 조를 줄인다. 같은 일이라도 고장이 겹치면 늦게 끝난다.
+    주차 조는 식(reserve)으로: 28조면 8조를 남기고 20조가 싣는다."""
+    monkeypatch.setitem(M.PARAMS, "park_default", {})
     robots = {"B": 28}
     work = 20 * 3600.0                              # 선적 조 20개가 1시간 할 일
     free = M.finish(0, work, "B", robots, [], 0)
@@ -198,3 +200,10 @@ def test_dedicated_pairs(yard, demo):
     assert many["moved"] == len(moves) and many["blocked"] == 0
     assert d_many["reloc_done_s"]["B"] == math.ceil(len(moves) / 30) * 480
     assert many["not_loaded"] < few["not_loaded"]
+
+
+def test_park_default_from_unreal():
+    """주차에 남기는 기본 조 수는 Unreal 시연 데이터 값(B 15, C 8)을 쓴다. 조가 모자라면 선적에 한 조를 남긴다 (#19 리뷰)."""
+    assert M.reserve(40, 30.0, "B") == 15 and M.reserve(16, 30.0, "C") == 8
+    assert M.reserve(10, 30.0, "B") == 9            # 고장으로 10조뿐이면 9조까지
+    assert M.reserve(28, 0, "A") == 8               # 표에 없는 구역은 식
