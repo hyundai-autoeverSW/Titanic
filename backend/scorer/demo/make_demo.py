@@ -35,7 +35,7 @@ RUN = (2, 9)
 GV90_COLORS = ["세이셸 베이지", "소노란 네이비", "우유니 화이트", "바에나 그린", "세빌 실버", "벨라 버건디", "타우포 그레이",
                "카프리 블루", "자이푸르 로즈", "비크 블랙", "코모 블루", "마칼루 그레이", "카디프 그린"]
 FIRST_SERIAL = 1000                                   # 공장마다 첫 차의 일련번호 (FVinRule::FirstSerial)
-ROBOTS = {"B": 28, "C": 16}                           # 인계 구역별 로봇 조 (docs/simulation.md)
+ROBOTS = {"B": 40, "C": 16}                           # 인계 구역별 로봇 조 (docs/dashboard/api.md yard.robots, Unreal 83fc301 에서 B 28 → 40)
 
 VIN_VALUE = dict(zip("ABCDEFGHJKLMNPRSTUVWXYZ", [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 7, 9, 2, 3, 4, 5, 6, 7, 8, 9])) | {str(d): d for d in range(10)}
 VIN_WEIGHT = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
@@ -145,7 +145,8 @@ def main():
         vehicles=[dict(vin=c["vin"], seq=c["seq"], region=c["region"], ship=c["ship"], state="PARKED") for c in parked],
         robots=dict(ROBOTS),
         closed_slots=[],
-        ships=[dict(ship=s["ship"], departure_s=s["departure_s"], capacity=s["capacity"], loaded=0) for s in sailing],
+        ships=[dict(ship=s["ship"], departure_s=s["departure_s"], load_start_s=s["load_start_s"], capacity=s["capacity"], loaded=0)
+               for s in sailing],
     )
 
     OUT.mkdir(parents=True, exist_ok=True)

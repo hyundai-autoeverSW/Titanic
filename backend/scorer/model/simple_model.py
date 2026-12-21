@@ -24,7 +24,7 @@ FOREVER = 10 ** 12
 # 매개변수. 근거는 MODEL.md "매개변수"와 "코어로 잰 값"
 PARAMS = dict(
     speed_loaded=2.5, speed_empty=3.0, speed_slot=1.2, pitch=5.6,
-    t_fixed=79.0,                                   # 집기, 들기, 돌기, 내리기와 그 밖. calibrate.py 로 맞춤 (2026-12-18, 주갑판 254대의 중앙값)
+    t_fixed=96.0,                                   # 집기, 들기, 돌기, 내리기와 그 밖. calibrate.py 로 맞춤 (2026-12-21 develop 8131a23 코어, 두 실행 중앙값 101, 92 의 평균)
     exit={"A": (3360.0, -230.0), "B": (3360.0, -230.0), "C": (2930.0, -125.0)},   # 주차장에서 선적 도로로 나가는 곳 (어림)
     home={"B": (3358.0, -156.0), "C": (2278.0, -110.0)},                          # 인계 구역의 로봇 대기 자리 (layout.json)
     road={("A", "S1"): 240.0, ("A", "S2"): 370.0, ("B", "S1"): 240.0, ("B", "S2"): 370.0,
@@ -35,9 +35,10 @@ PARAMS = dict(
     deck=[("1.7", 156, 30, 0), ("6.7", 144, 17, 20), ("9.2", 144, 17, 60), ("11.7", 144, 16, 100),
           ("14.2", 144, 15, 150), ("16.7", 144, 15, 170), ("19.2", 144, 17, 220), ("21.7", 144, 17, 240),
           ("-3.3", 144, 17, 150), ("-0.8", 144, 17, 50)],
-    # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계. 코어 두 실행에 맞추고 세 번째 실행으로 검증 (MODEL.md).
-    # 까닭은 배 안 경사로를 오르는 조와 내려오는 조가 번갈아 쓰는 것(재원). 경사로가 넓어지면 다시 잰다
-    loaders={"B": 7, "C": 5},
+    # 코어에서 선적에 실제로 쓰이는 조 수의 위 한계. develop 8131a23 코어(경사로 두 줄, 세 층 동시, B 40조) 두 실행에 맞추고
+    # Unreal 시연 실측(재원, backend.md)으로 검증 (MODEL.md). C 는 두 실행으로 정해지지 않아 남는 조 모두(16 - 주차 8)로 둔다.
+    # 9da9429 코어(경사로 한 줄)에서는 B 7, C 5 였다
+    loaders={"B": 10, "C": 8},
     t_transit={"EV": 503, "F1": 359, "F2": 371, "F3": 302, "F4": 256, "F5": 287},  # 공장을 나와 칸에 서기까지 평균 (측정)
     k_reloc=1.0,                                    # 옮겨 세움에 곱하는 보정 계수 (양쪽 통로를 셈한 뒤 1.0 으로 맞음. MODEL.md)
     t_park_mean=240.0,                              # 주차 한 대에 로봇이 쓰는 시간. 코어 ParkingPairs 의 처음 값
@@ -249,7 +250,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
     where = {vin: slot for slot, vin in occ.items()}
     closes = closures(yard, events, y.get("closed_slots"))
     fault_list = faults(events)
-    robots = dict(y.get("robots", {"B": 28, "C": 16}))
+    robots = dict(y.get("robots", {"B": 40, "C": 16}))   # 없으면 api.md 의 예(Unreal 83fc301 의 조 수)
     ships = {s["ship"]: dict(s) for s in y.get("ships", [])}
     sailing = {r["ship"]: r for r in read_csv(SAILING)} if SAILING.exists() else {}
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
@@ -281,9 +282,29 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None):
         occ[b] = vin
         where[vin] = b
         moved += 1
+    # 칸 배정. 오는 중(reserved)인 차는 기준 시각에 그 칸 대신 배정 칸으로 가는 것으로 본다(backend.md: reserved 는 assignments 로).
+    # 줄임: 오는 중인 차는 처음부터 칸에 선 것으로 보므로(parked_at), 바뀐 칸까지의 이동 시간 차이는 셈하지 않는다
+    reserved = {s["vin"]: s["slot"] for s in y.get("slots", []) if s.get("state") == "reserved" and occ.get(s["slot"]) == s["vin"]}
+    seq_vin = {v.get("seq"): vin for vin, v in veh.items() if v.get("seq") is not None}
     assign = {}
+    reassigned = 0
     for a in assignments:
-        assign[a.get("vin") or a.get("seq")] = a["slot"]
+        key = a.get("vin") or a.get("seq")
+        vin = key if key in reserved else seq_vin.get(key)
+        if vin in reserved:
+            old, new = reserved.pop(vin), a["slot"]
+            if new == old:
+                continue
+            if not fillable(new, base):             # 사용 불가, 찬 칸, 안쪽이 빈 칸은 받을 수 없다 (api.md)
+                blocked += 1
+                continue
+            del occ[old]
+            occ[new] = vin
+            where[vin] = new
+            reassigned += 1
+            continue
+        assign[key] = a["slot"]
+    detail["reassigned"] = reassigned
 
     # 4. 앞으로 나올 차. 출고 시각(지연 반영) + 이동 시간에 칸에 선다
     def ship_start(s):
