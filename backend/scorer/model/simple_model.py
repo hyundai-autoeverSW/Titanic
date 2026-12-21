@@ -188,6 +188,24 @@ def finish(start, work, hub, robots, fault_list, every, cap=None, park=None):
 
 # ---------------------------------------------------------------- 시간
 
+def exit_waits(exits, park, p):
+    """공장 출구 대기 (C-04). 구역마다 주차 조 park[구역]개가 출구에 선 차례대로 차를 칸에 세운다.
+    한 대에 t_park_mean(240초)만큼 묶인다. 대기 = 조가 와서 출발한 시각 − 출구에 선 시각 (backend.md).
+    줄임: AMR 고장과 선적 시작 전후의 조 수 변화는 보지 않는다. 도착 간격이 고르게 들어와서, 조가 모자라면 대기가
+    한꺼번에 커진다(240초 → 245초로 바꾸면 주차 B 10 조의 평균이 54초 → 313초). 측정 두 점에 억지로 맞추지 않았다 (MODEL.md)"""
+    out = {}
+    for hub, cars in exits.items():
+        k = max(1, park.get(hub) or 1)
+        free = [-FOREVER] * k                       # 조마다 다음에 비는 시각
+        waits = []
+        for ready, _ in sorted(cars):
+            start = max(ready, heapq.heappop(free))
+            waits.append(start - ready)
+            heapq.heappush(free, start + p["t_park_mean"])
+        out[hub] = waits
+    return out
+
+
 def job_time(yard, slot, ship, deck_extra, p):
     """로봇 한 조가 칸의 차를 배에 싣고 대기 자리로 돌아오기까지 (MODEL.md 의 t_load 에 돌아오는 길을 더함)."""
     s = yard.slot[slot]
@@ -419,6 +437,7 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     pointer = 0
     skip = {}                                       # 걸린 폐쇄(no_parking 의 집합)마다, 그 앞은 찼거나 막힌 칸뿐인 자리
     incoming = 0
+    exits = {}                                      # 구역 -> [(공장 출구에 선 시각, 출구에서 칸까지 초)]
     for t, seq, r in arrivals:
         if t > horizon:
             break
@@ -446,12 +465,17 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         where[r["vin"]] = slot
         veh[r["vin"]] = dict(vin=r["vin"], seq=seq, region=r["region"], ship=r["ship"], state="PARKED")
         parked_at[r["vin"]] = t
+        transit = p["t_transit"].get(r["factory"], 400)
+        exits.setdefault(p["hub_of_lot"][yard.slot[slot]["lot"]], []).append((t - transit, transit))
         incoming += 1
     # 선적 중에 들어오는 차의 간격 (주차에 남기는 조를 정한다). 줄임: 두 구역에 로봇 수 비율로 나눈다
     later = [t for t, _, _ in arrivals if load_start < t <= load_start + 6 * 3600]
     rate = len(later) / (6 * 3600)
     total = sum(robots.values()) or 1
     every = {h: (1.0 / (rate * n / total) if rate else 0.0) for h, n in robots.items()}
+    waits = exit_waits(exits, {h: park_of.get(h) or reserve(n, every[h], h) for h, n in robots.items()}, p)
+    detail["exit_wait_by_hub"] = {h: dict(avg_s=round(sum(w) / len(w)), max_s=round(max(w)), cars=len(w)) for h, w in waits.items() if w}
+    all_waits = [x for w in waits.values() for x in w]
     detail.update(load_start_s=load_start, incoming=incoming, parked=len(occ),
                   reserve={h: reserve(n, every[h], h) for h, n in robots.items()})
 
@@ -613,8 +637,8 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
         out_of_order=out_of_order,
         blocked=blocked,
         load_time_s=round(end - base),              # base_s 부터 마지막 대상 차가 실리기까지 (재원과 정함)
-        exit_wait_avg_s=None,
-        exit_wait_max_s=None,
+        exit_wait_avg_s=round(sum(all_waits) / len(all_waits)) if all_waits else 0,
+        exit_wait_max_s=round(max(all_waits)) if all_waits else 0,
         departures=sum(1 for k in ships if k in done_ship and not not_loaded[k]),   # 대상 차를 모두 실은 배
         moved=moved,
         # 정시: 출항 계획까지 대상 차를 모두 실었다. 갇혀서 못 실은 차가 있으면 시각과 상관없이 정시가 아니다 (팀 확인 전의 제안, 2026-12-21)
