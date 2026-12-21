@@ -23,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import planner
+from . import robots as robot_rule
 from .models import EvaluateRequest, EvaluateResponse, RecommendRequest, RecommendResponse
 from .recommend import recommend as pick_recommendation
 
@@ -115,9 +116,20 @@ async def health():
 def run(req: EvaluateRequest) -> dict:
     body = req.model_dump(mode="json", exclude_none=True)
     yard = get_yard()
+    plan = get_plan(body["yard"].get("plan_ref", ""))
     moves, assignments = planner.propose(body, yard)
-    summary, _ = simple_model.evaluate(body, get_plan(body["yard"].get("plan_ref", "")), moves, assignments, yard=yard)
-    return dict(summary=summary, moves=moves, assignments=assignments)
+    robots = None
+    if body["level"] != "NONE":
+        # 기본 주차 조 수(Unreal 기본 규칙)를 알려고 대응 없이 한 번 돌린다. 단계 하나에 0.1초쯤 (2026-12-21, 시연 데이터)
+        _, base_detail = simple_model.evaluate(dict(body, level="NONE"), plan, yard=yard)
+        rule = getattr(planner, "robots", None)
+        if rule:                                        # 연창의 대응안 생성이 배분을 정하면 그쪽을 쓴다
+            robots = rule(body, yard, moves, base_detail["reserve"])
+        else:
+            robots = robot_rule.propose(body, moves, base_detail["reserve"], yard, simple_model.PARAMS["hub_of_lot"],
+                                        simple_model.PARAMS["t_reloc_dedicated"])
+    summary, _ = simple_model.evaluate(body, plan, moves, assignments, yard=yard, robots_plan=robots)
+    return dict(summary=summary, moves=moves, assignments=assignments, robots=robots)
 
 
 @app.post("/evaluate", response_model=EvaluateResponse)

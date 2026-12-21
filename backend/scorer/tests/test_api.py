@@ -127,3 +127,17 @@ def test_closed_slots_old_form(client, m3):
     bad = copy.deepcopy(m3)
     bad["yard"]["closed_slots"] = ["B1-001-1"]
     assert client.post("/evaluate", json=bad).status_code == 200
+
+
+def test_robots(client, m3):
+    """무대응은 robots 를 주지 않는다. AMR 고장의 다른 단계는 주차 조를 고장 난 조 수 × 단계만큼 줄인다 (임시 규칙, app/robots.py)"""
+    events = json.loads((DEMO / "events.json").read_text(encoding="utf-8"))["events"]
+    fault = [e for e in events if e["type"] == "AMR_FAULT"]
+    none = client.post("/evaluate", json=dict(m3, events=fault)).json()
+    assert "robots" not in none
+    parks = []
+    for level in LEVELS[1:]:
+        body = client.post("/evaluate", json=dict(m3, level=level, events=fault)).json()
+        assert set(body["robots"]) == {"B", "C"}
+        parks.append(body["robots"]["B"]["park"])
+    assert parks[0] > parks[1] > parks[2] >= 1

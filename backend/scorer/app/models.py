@@ -137,6 +137,12 @@ class Move(BaseModel):
     order: int
 
 
+class RobotSplit(BaseModel):
+    """인계 구역 하나의 로봇 배분 (api.md "로봇 배분 jobs[].robots", 2026-12-21). 없는 칸은 Unreal 기본 규칙"""
+    park: Optional[int] = Field(default=None, ge=1)             # 선적하는 동안 주차하는 조
+    relocate: Optional[int] = Field(default=None, ge=0)         # 재배치 전용 조. moves 가 끝나면 선적 조로 돌아간다
+
+
 # ---------------------------------------------------------------- M4 계산 결과
 
 class EvaluateResponse(BaseModel):
@@ -144,6 +150,7 @@ class EvaluateResponse(BaseModel):
     summary: Summary
     assignments: list[Assignment]
     moves: list[Move]
+    robots: Optional[dict[str, RobotSplit]] = None              # 선택. 무대응과 배분을 바꾸지 않는 단계는 빠진다. 서버가 M5 jobs[].robots 로 넘긴다
     scorer_version: str
     elapsed_ms: int
 
