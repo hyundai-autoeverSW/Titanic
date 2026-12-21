@@ -1,7 +1,7 @@
 // 간이 모형(backend/scorer/MODEL.md)의 매개변수를 Unreal 과 같은 계산 코어로 잰다. 코어는 읽기만 하고 고치지 않는다.
 // 차를 내보내는 방식은 unreal/Tools/check/core_test/yard.cpp 와 같다 (공장 여섯 곳, 기본 배치 규칙).
 //
-//   measure_core <unreal 폴더> <내보낼 폴더> [EV 대수=400] [택트=60] [선적 시작 EV 순번=300] [층마다 남길 자리=-1]
+//   measure_core <unreal 폴더> <내보낼 폴더> [EV 대수=400] [택트=60] [선적 시작 EV 순번=300] [층마다 남길 자리=-1] [선적 시작 때 고장 낼 B 조 수=0] [고장 시간=3]
 //
 // 지역은 순번을 3 으로 나눈 나머지(0 미국, 1 유럽, 2 중동), 배는 미국이 S1, 나머지가 S2 (make_demo.py 와 같은 짝).
 // 넷째 인자를 0 이상으로 주면 갑판을 층마다 그만큼만 남기고 미리 채워, 적은 차로 모든 층에 싣는 시간을 잰다.
@@ -58,7 +58,7 @@ int main(int Argc, char** Argv)
 {
 	if (Argc < 3)
 	{
-		std::fprintf(stderr, "usage: measure_core <unreal folder> <out folder> [ev cars] [takt] [load after] [free spots kept per deck]\n");
+		std::fprintf(stderr, "usage: measure_core <unreal folder> <out folder> [ev cars] [takt] [load after] [free spots kept per deck] [B pairs down]\n");
 		return 2;
 	}
 	const std::string Root = Argv[1], OutDir = Argv[2];
@@ -66,6 +66,9 @@ int main(int Argc, char** Argv)
 	const double Takt = Argc > 4 ? std::atof(Argv[4]) : 60.0;
 	const int LoadAfter = Argc > 5 ? std::atoi(Argv[5]) : 300;
 	const int Keep = Argc > 6 ? std::atoi(Argv[6]) : -1;
+	const int DownB = Argc > 7 ? std::atoi(Argv[7]) : 0;    // 선적을 시작할 때 고장 낼 B 조 수 (AMR_FAULT 처럼 조 수에 따른 선적 시간을 잼)
+	const double DownFor = (Argc > 8 ? std::atof(Argv[8]) : 3.0) * 3600.0;   // 고장 기간 (시간)
+	const bool bDownFromEnd = Argc > 9 && std::atoi(Argv[9]) != 0;           // 1 이면 B 조를 끝 번호(B40)부터 고장 낸다
 
 	Twin::JValue Layout, Ground;
 	std::string Error;
@@ -84,7 +87,6 @@ int main(int Argc, char** Argv)
 		return 1;
 	}
 	Flow.Prefill(Keep, 0.0);
-
 	// 공장마다 차가 나오는 시각. yard.cpp 와 같이 나머지 공장은 서로 엇갈리게 시작한다
 	struct FOut
 	{
@@ -122,6 +124,21 @@ int main(int Argc, char** Argv)
 			}
 			std::printf("선적 시작 t=%.0f s, 칸에 선 차 %d대 가운데 %d대를 싣는다\n", Out.T, static_cast<int>(List.size()), Flow.StartLoading(List, Out.T));
 			TLoad = Out.T;
+			// 고장은 그때 건다. SetPairDown 은 그 조가 고장이 끝날 때까지 새 일을 못 받게 하므로, 미리 걸면 주차가 멈춘다
+			int Downed = 0;
+			for (int K = 0; K < Flow.NumPairs() && Downed < DownB; ++K)
+			{
+				const int P = bDownFromEnd ? Flow.NumPairs() - 1 - K : K;
+				if (Flow.PairHubId(P) == "B")
+				{
+					Flow.SetPairDown(P, Out.T, Out.T + DownFor);
+					++Downed;
+				}
+			}
+			if (DownB > 0)
+			{
+				std::printf("B 조 %d개를 %.0f s 부터 %.1f 시간 고장 냄\n", Downed, Out.T, DownFor / 3600.0);
+			}
 		}
 		Twin::FParkingRequest Request;
 		Request.Sequence = Out.Sequence;

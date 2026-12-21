@@ -1,5 +1,5 @@
 @echo off
-rem Measure simple-model parameters with the Unreal core. Usage: measure_core.bat [ev cars] [takt] [load after] [free spots kept per deck]
+rem Measure simple-model parameters with the Unreal core. Usage: measure_core.bat [ev cars] [takt] [load after] [free spots kept per deck] [B pairs down at load start] [down hours=3]
 rem Writes backend\scorer\data\measure\core_cars.csv. Needs MSVC (same as export_yard.bat).
 setlocal
 if defined VCINSTALLDIR goto build
