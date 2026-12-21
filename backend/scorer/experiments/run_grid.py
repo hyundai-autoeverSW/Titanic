@@ -3,6 +3,7 @@
 
     python experiments/run_grid.py [--initial 1000,2000,3000] [--notice 0,1,3,6] [--duration 1,3,6,12]
                                    [--types ZONE_CLOSED,AMR_FAULT,DELIVERY_DELAY] [--out data/experiments/grid.csv]
+                                   [--reloc-pairs B=6,C=4]
 
 (backend/scorer 에서, .venv 의 파이썬으로)
 
@@ -11,6 +12,7 @@
 - 대응안: experiments/standin.py (Unreal 가짜 응답 규칙). 연창의 대응안 생성(C-01)이 들어오면 --planner app 으로 바꾼다
 - 통보 시점(--notice): 이벤트가 기준 시각보다 몇 시간 뒤에 시작하는가. api.md 의 입력 창은 0, 1, 2, 3, 6시간
 - 기간(--duration): 구역 폐쇄와 AMR 고장은 이벤트 기간, 출고 지연은 늦어지는 시간
+- 재배치 전용 조(--reloc-pairs): 간이 모형의 reloc_pairs. 주면 그 조가 재배치만 하고 선적·주차 조에서 빠진다(시험용)
 """
 import argparse
 import csv
@@ -76,8 +78,11 @@ def main():
     ap.add_argument("--types", default="ZONE_CLOSED,AMR_FAULT,DELIVERY_DELAY")
     ap.add_argument("--planner", choices=["standin", "app"], default="standin")
     ap.add_argument("--out", default=str(ROOT / "data" / "experiments" / "grid.csv"))
+    ap.add_argument("--reloc-pairs", default="", help="재배치 전용 조, 예: B=6,C=4 (기본: 없음)")
     args = ap.parse_args()
     ints = lambda s: [int(x) for x in s.split(",") if x]
+    reloc = {k: int(v) for k, v in (x.split("=") for x in args.reloc_pairs.split(",") if x)}
+    params = dict(reloc_pairs=reloc) if reloc else None
     if args.planner == "app":
         from app import planner as P
         propose = P.propose
@@ -98,7 +103,7 @@ def main():
                     for level in LEVELS:
                         req = dict(base_s=0, level=level, yard=y, events=[ev])
                         moves, assigns = propose(req, yard)
-                        s, d = M.evaluate(req, plan, moves, assigns, yard=yard)
+                        s, d = M.evaluate(req, plan, moves, assigns, yard=yard, params=params)
                         if level == "NONE":
                             base_load = s["load_time_s"]
                         late = sum(1 for x in s["ships"] if not x["on_time"])
