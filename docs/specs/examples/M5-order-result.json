@@ -75,7 +75,11 @@
           "to_slot": "B5-040-5",
           "order": 2
         }
-      ]
+      ],
+      "robots": {
+        "B": { "park": 8, "relocate": 6 },
+        "C": { "park": 8 }
+      }
     },
     {
       "job_id": "...-0005",

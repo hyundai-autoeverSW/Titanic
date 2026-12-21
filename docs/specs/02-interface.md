@@ -189,6 +189,7 @@ M1의 `base_s`, `yard`, `events`에 `level`(계산할 단계) 하나를 더한�
 | `summary` | 요약 숫자 | 아래 6.4 |
 | `assignments` | 칸 배정 목록 | 아래 6.3. `NONE`은 기본 규칙을 따르므로 비울 수 있다 |
 | `moves` | 재배치 목록 | 아래 6.3. `NONE`은 빈 목록 |
+| `robots` | 로봇 배분 | 아래 6.3. 선택. `NONE`에는 넣지 않는다 (12/21 재원) |
 | `scorer_version` | 글자 | 계산 서버의 버전 (커밋 번호 등) |
 | `elapsed_ms` | 수 | 계산에 걸린 시간 |
 
@@ -198,7 +199,7 @@ M1의 `base_s`, `yard`, `events`에 `level`(계산할 단계) 하나를 더한�
 | --- | --- | --- |
 | `order_id`, `base_s` | | 요청 그대로 |
 | `status` | 상태 | 단계들의 상태에서 계산한다. 아래 7 |
-| `jobs` | 목록 | 단계마다 `job_id`, `level`, `status`, 끝났으면 `summary`와 `assignments`, `moves`, 실패했으면 `failure_reason` |
+| `jobs` | 목록 | 단계마다 `job_id`, `level`, `status`, 끝났으면 `summary`와 `assignments`, `moves`, 계산 서버가 주었으면 `robots`, 실패했으면 `failure_reason` |
 | `recommendation` | | 네 단계가 끝난 뒤 채워진다. `level`, `reason` |
 | `actual` | | M6으로 실제값을 받기 전에는 `null`, 받은 뒤에는 M6 본문 그대로 `{level, summary}` (12/18 재원과 합의) |
 
@@ -265,7 +266,7 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `closed_slots` | `base_s`에 이미 사용 불가인 칸. `{"zone": "B5", "columns": [1, 56], "until_s": 43200}`처럼 구역, 이어진 열 범위(양 끝 포함), 풀리는 시각 | 끝까지 막혀 있으면 `until_s`가 `null`. 칸 하나하나를 적으면 구역 전체를 막을 때 2,000칸이 넘어서 묶었다 |
 | `ships` | 운항 계획. `ship`, `load_start_s`(선적 시작), `departure_s`(출항), `capacity`(실을 수 있는 대수), `loaded`(이미 실린 대수) | `departure_s`까지 실리지 않은 그 배의 차가 있으면 지연이다. 시각은 아직 임시 |
 
-### 6.3 칸 배정과 재배치 (초안: 연창)
+### 6.3 칸 배정, 재배치, 로봇 배분 (초안: 연창)
 
 **칸 배정** `assignments`: 아직 주차하지 않은 차를 어느 칸에 세울지. `parking_assignment.csv`와 같은 내용이다.
 
@@ -283,6 +284,19 @@ M7은 `events`와 끝난 단계들의 `level`, `summary`를 보낸다. M8은 `le
 | `order` | 몇 번째로 옮기나 |
 
 같은 칸이나 같은 차가 두 번 나오면 안 된다. 옮길 차의 앞(통로 쪽)을 다른 차가 막고 있으면 그 차도 함께 `moves`에 넣고, 먼저 옮길 차에 더 작은 `order`를 준다. 그래서 `summary.moved`는 고른 대수보다 클 수 있다(12/18 연창). 재배치가 지켜야 할 조건(같은 주차장 안에서만 옮기기, 안쪽부터 채우기, 앞 차를 먼저 옮기기, 사용 불가 칸 피하기)은 [`api.md`](../dashboard/api.md)와 [`backend.md`](../dashboard/backend.md)에 있다. 지키지 않은 항목은 Unreal이 건너뛰고 `blocked`에 더한다.
+
+**로봇 배분** `robots`: 대응안이 정하는 구역별 로봇 조 수. 선택 (12/21 재원).
+
+```json
+"robots": {"B": {"park": 8, "relocate": 6}, "C": {"park": 8}}
+```
+
+| 칸 | 뜻 |
+| --- | --- |
+| `park` | 선적하는 동안 주차를 맡는 조 수 (빼면 Unreal 기본 규칙. 시연 데이터에서는 B 40조 중 15, C 16조 중 8) |
+| `relocate` | 재배치 전용 조 수 (기본 0). `moves`만 옮기고, 그 구역의 `moves`가 끝나면 선적으로 돌아간다 |
+
+나머지 조는 선적을 맡는다. `robots`가 없으면 Unreal 기본 규칙을 쓰고, 구역 하나를 빼면 그 구역만 기본 규칙을 쓴다. 범위(`park` 1 이상, `park + relocate` ≤ 조 수 − 1)와 그 밖의 규칙은 [`api.md`](../dashboard/api.md)의 "로봇 배분 jobs[].robots (선택)"에 있다(재원 브랜치 `feat/robot-allocation` ec44c1a, develop에 합쳐지기 전). 서버는 받은 그대로 저장하고 M5로 돌려준다.
 
 ### 6.4 요약 숫자 (초안: 우린)
 

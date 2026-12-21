@@ -35,6 +35,10 @@
       "order": 2
     }
   ],
+  "robots": {
+    "B": { "park": 8, "relocate": 6 },
+    "C": { "park": 8 }
+  },
   "scorer_version": "scorer@abc1234",
   "elapsed_ms": 850
 }
