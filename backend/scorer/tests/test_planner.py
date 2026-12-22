@@ -41,13 +41,17 @@ def request(demo, level, event=None, kind="ZONE_CLOSED"):
 
 
 def summary_of(req, yard, plan, moves=None, assignments=None):
+    """계산 서버(main.run)처럼 planner 의 로봇 배분을 넣어 평가한다."""
     if moves is None:
         moves, assignments = planner.propose(req, yard)
-    return M.evaluate(copy.deepcopy(req), plan, moves, assignments, yard=yard)[0]
+    default_park = planner.baseline(req, yard, plan)[1]["reserve"]
+    rb = planner.robots(req, yard, moves, default_park) if req["level"] != "NONE" else None
+    return M.evaluate(copy.deepcopy(req), plan, moves, assignments, yard=yard, robots_plan=rb)[0]
 
 
 def key(summary):
-    return sum(1 for x in summary["ships"] if not x["on_time"]), summary["load_time_s"]
+    """(늦는 배, 못 싣는 차, 선적 시간). planner 가 고르는 차례와 같다"""
+    return planner.score_key(summary, 0)[:3]
 
 
 @pytest.fixture(scope="module")
@@ -90,13 +94,24 @@ def test_busy_closure_has_moves(busy):
     assert busy["MEDIUM"][0]
 
 
+@pytest.mark.parametrize("level", ["MEDIUM", "LARGE"])
+def test_demo_closure_frees_trapped_cars(yard, demo, plan, level):
+    """시연 이벤트(16:00 부터 B1 끝까지 막힘)에서 MEDIUM, LARGE 는 갇힐 차를 옮겨 못 싣는 차를 무대응보다 줄인다."""
+    req = request(demo, level)
+    moves, _ = planner.propose(req, yard)
+    assert moves
+    none = summary_of(request(demo, "NONE"), yard, plan, [], [])
+    assert summary_of(req, yard, plan)["not_loaded"] < none["not_loaded"]
+
+
 @pytest.mark.parametrize("event", [None, BUSY, dict(BUSY, start_s=10800, duration_s=21600),
                                    dict(BUSY, amount=0.5, start_s=0)], ids=["demo", "busy", "B1-early", "B1-half-now"])
-def test_not_worse_than_none(yard, demo, plan, event):
-    """어느 단계도 무대응보다 늦는 배가 많거나 선적이 길지 않다 (v3 의 줄이기)."""
-    none = key(summary_of(request(demo, "NONE", event), yard, plan, [], []))
+def test_not_worse_than_no_moves(yard, demo, plan, event):
+    """어느 단계도 같은 단계에서 옮기지 않는 안보다 나쁘지 않다 (v3 의 줄이기).
+    무대응이 아니라 이것과 견준다: 무대응이 아닌 단계는 옮기지 않아도 막힐 칸에 새 차를 세우지 않아 결과가 다르다."""
     for level in LEVELS:
-        assert key(summary_of(request(demo, level, event), yard, plan)) <= none, level
+        req = request(demo, level, event)
+        assert key(summary_of(req, yard, plan)) <= key(summary_of(req, yard, plan, [], [])), level
 
 
 def test_only_cars_loaded_during_closure(yard, demo, plan, busy):
