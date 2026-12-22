@@ -246,3 +246,43 @@ def test_calibration_switch(yard):
     # S1 을 다 싣는 시각 (재원 실측: NONE +46분, SMALL −22분). 지금 모양은 거의 그대로, A 는 한 시간 넘게 당긴다
     assert b_none["done_s"]["S1"] - b_small["done_s"]["S1"] < 15 * 60
     assert a_none["done_s"]["S1"] - a_small["done_s"]["S1"] > 60 * 60
+
+
+def test_reloc_queue_overtaking_cuts_off_inner_slot(yard):
+    """reloc_queue: 꺼내는 열이 바쁜 줄은 뒤로 미루고 열이 빈 뒷줄을 먼저 맡긴다(코어 PumpRelocations).
+    뒷줄이 같은 열의 바깥 칸을 먼저 채우면 안쪽 칸으로 가는 줄은 길이 막혀 포기한다."""
+    base = 36000
+    p = dict(M.PARAMS, reloc_queue=True)
+    spare = next(sl for (z, c), col in sorted(yard.columns.items()) if z == "B4" for sl in col["slots"][:1])
+    occ = {"B1-036-8": "X0", "B1-036-7": "X1", "B3-001-4": "X2",
+           "B2-042-1": "F1", "B2-042-2": "F2", "B2-042-3": "F3"}     # B2-042 남쪽 끝은 막혀 있다
+    lines = [("X0", "B1-036-8", spare),            # B1-036 열을 쓴다
+             ("X1", "B1-036-7", "B2-042-4"),       # 같은 열에서 꺼내야 해서 기다린다
+             ("X2", "B3-001-4", "B2-042-5")]       # 열이 비어 먼저 맡는다 → B2-042-4 의 북쪽 길을 막는다
+    done, stuck, closed, _ = M.reloc_queue(yard, dict(occ), lines, 2, [], base, p)
+    assert [d[0] for d in done] == ["X0", "X2"] and stuck == 1 and closed == 0
+    done, stuck, _, _ = M.reloc_queue(yard, dict(occ), lines[:2], 2, [], base, p)
+    assert [d[0] for d in done] == ["X0", "X1"] and stuck == 0           # 앞지르는 줄이 없으면 기다렸다 옮긴다
+
+
+def test_reloc_queue_matches_yardsim_b1(yard):
+    """B1 끝까지 폐쇄 MEDIUM 의 재배치 757줄(tests/data, develop d09db2a 계산 서버가 낸 목록).
+    yardsim(같은 날 코어)은 558대를 옮기고 201줄을 못 옮겼다(backend/yardsim/results/b1/MEDIUM). 목록 차례대로 옮긴다고 보면
+    757대 모두 옮기고, reloc_queue 로는 그 차이를 5% 안으로 맞춘다 (측정과 계산, 2026-12-22)."""
+    import csv
+    from app.main import get_plan
+    res = ROOT.parent / "yardsim" / "results"
+    req = json.loads((res / "request.json").read_text(encoding="utf-8"))
+    req["events"] = json.loads((res / "b1" / "events.json").read_text(encoding="utf-8"))["events"]
+    req["level"] = "MEDIUM"
+    with open(ROOT / "tests" / "data" / "b1_medium_moves.csv", encoding="utf-8") as f:
+        moves = [dict(r, order=int(r["order"])) for r in csv.DictReader(f)]
+    actual = json.loads((res / "b1" / "MEDIUM" / "actual.json").read_text(encoding="utf-8"))["summary"]
+    plan = get_plan(req["yard"]["plan_ref"])
+    robots = {"B": {"relocate": 18, "park": 13}}
+    old, _ = M.evaluate(req, plan, moves, yard=yard, robots_plan=robots)
+    new, detail = M.evaluate(req, plan, moves, yard=yard, robots_plan=robots, params=dict(reloc_queue=True))
+    assert old["moved"] == len(moves) and old["blocked"] == 0
+    assert abs(new["moved"] - actual["moved"]) <= 0.05 * actual["moved"]
+    assert abs(new["blocked"] - actual["blocked"]) <= 0.05 * actual["blocked"]
+    assert detail["reloc_skipped"]["B"]["stuck"] > 0
