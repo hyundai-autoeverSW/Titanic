@@ -8,7 +8,8 @@
                                                             <LEVEL>/actual.json(M6 본문, 또는 summary 만)이 있는 단계만 본다
   --csv <파일>  표를 CSV 로도 남긴다
 
-차이는 실제 - 예측, 비율은 차이 / 실제. 한쪽이 null 이거나 없으면 '-'.
+차이는 실제 - 예측, 비율(실제 대비)은 차이 / 실제. 한쪽이 null 이거나 없으면 '-'.
+실제가 0 인데 예측이 0 이 아니면 나눌 수 없어서 비율 칸에 '실제 0' 이라고 적는다(CSV 의 diff_pct 는 비움).
 """
 from __future__ import annotations
 
@@ -89,10 +90,11 @@ def _fmt(v, pct=False) -> str:
 
 
 def table(rs: list[dict]) -> str:
-    lines = ["| 단계 | 칸 | 예측 | 실제 | 차이 | 비율 |", "| --- | --- | --- | --- | --- | --- |"]
+    lines = ["| 단계 | 칸 | 예측 | 실제 | 차이 | 비율(실제 대비) |", "| --- | --- | --- | --- | --- | --- |"]
     for r in rs:
         d = "-" if r["diff"] is None else _num(r["diff"], sign=True)
-        lines.append(f"| {r['level']} | {r['field']} | {_fmt(r['predicted'])} | {_fmt(r['actual'])} | {d} | {_fmt(r['diff_pct'], True)} |")
+        pct = "실제 0" if r["diff"] is not None and r["diff_pct"] is None else _fmt(r["diff_pct"], True)
+        lines.append(f"| {r['level']} | {r['field']} | {_fmt(r['predicted'])} | {_fmt(r['actual'])} | {d} | {pct} |")
     return "\n".join(lines)
 
 

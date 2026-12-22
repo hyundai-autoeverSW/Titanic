@@ -42,6 +42,14 @@ def test_null_is_dash():
     text = C.table(rs)
     assert "| SMALL | exit_wait_avg_s | - | 4 | - | - |" in text
     assert "| SMALL | load_time_s | 100 | 110 | +10 | +9.1% |" in text
+    assert "비율(실제 대비)" in text.splitlines()[0]
+
+
+def test_actual_zero_ratio():
+    """실제가 0 이면 비율을 나눌 수 없다: 값 없음('-')과 구분해 '실제 0' 으로 적는다"""
+    text = C.table(C.rows("MEDIUM", dict(blocked=3, moved=0), dict(blocked=0, moved=0)))
+    assert "| MEDIUM | blocked | 3 | 0 | -3 | 실제 0 |" in text
+    assert "| MEDIUM | moved | 0 | 0 | +0 | +0.0% |" in text
 
 
 def test_folder_and_csv(tmp_path):
