@@ -9,6 +9,7 @@
 
 이유(reason)는 고른 단계를 무대응과 견줘 무엇이 나아지고 무엇을 치르는지 쓴다 (2026-12-22). 전에는 모든 단계의 늦는 배가
 같아도 "늦는 배가 가장 적은 단계"라고 써서, 실제로 가른 기준(선적 시간)이 대시보드에 보이지 않았다.
+선적 시간 차이가 한 시간이 안 되면 숫자 없이 "조금"으로 쓴다(NOISE_S). 고르는 차례는 그대로다.
 """
 from .models import LEVEL_ORDER, LevelResult, RecommendResponse
 
@@ -27,8 +28,14 @@ def _not_loaded(r: LevelResult) -> int:
     return r.summary.not_loaded or 0
 
 
+NOISE_S = 3600     # Unreal 도 칸 배치에 따라 S1 끝 시각이 ±1시간쯤 흔들린다 (재원 측정, MODEL.md C-08 마무리)
+
+
 def _span(seconds: float) -> str:
-    """선적이 당겨지거나 밀린 크기. 두 시간이 넘으면 시간으로"""
+    """선적이 당겨지거나 밀린 크기. 한 시간이 안 되면 숫자 없이 "조금"(흔들림과 비슷한 크기라 크기를 내세우지 않는다,
+    재원 2026-12-22. AMR 고장 SMALL 의 7분 당김이 이 경우). 두 시간이 넘으면 시간으로"""
+    if abs(seconds) < NOISE_S:
+        return "조금"
     m = abs(seconds) / 60
     return f"{m / 60:.1f}시간" if m >= 120 else f"{m:.0f}분"
 

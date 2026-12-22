@@ -115,9 +115,9 @@ def test_recommend_rule(client, results, want):
 @pytest.mark.parametrize("results, want, has, lacks", [
     # 모든 단계가 같으면(출고 지연) 무대응. 같은데도 "늦는 배가 가장 적은 단계"라고 쓰지 않는다
     ([_result(lv, 0, 237666, late=1) for lv in LEVELS], "NONE", ["나아지지 않아"], ["가장 적은"]),
-    # 늦는 배는 같고 선적만 7분 당겨지면(AMR 고장 SMALL) 그 7분을 이유로 쓴다
+    # 늦는 배는 같고 선적만 7분 당겨지면(AMR 고장 SMALL) 당겨진 것을 이유로 쓰되, 한 시간 안이라 숫자는 내세우지 않는다
     ([_result("NONE", 0, 238621, late=1)] + [_result(lv, 0, 238200, late=1) for lv in ("SMALL", "MEDIUM", "LARGE")],
-     "SMALL", ["7분 일찍", "그래도 1척은 늦습니다"], ["가장 적은", "옮깁니다"]),
+     "SMALL", ["선적이 조금 일찍", "그래도 1척은 늦습니다"], ["가장 적은", "옮깁니다", "7분"]),
     # 못 싣는 차가 줄고 더 싣느라 선적이 늦게 끝나면(B1 끝까지 MEDIUM) 둘 다 쓴다
     ([_result("NONE", 0, 178505, late=2, not_loaded=924), _result("SMALL", 93, 186483, late=2, not_loaded=613),
       _result("MEDIUM", 758, 234430, late=1, not_loaded=46), _result("LARGE", 758, 234430, late=1, not_loaded=46)],
