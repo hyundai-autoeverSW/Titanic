@@ -1,11 +1,15 @@
 package titanic.preview;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -42,7 +46,7 @@ public abstract class IntegrationTest {
     }
 
     @LocalServerPort
-    private int port;
+    protected int port;
     @Autowired
     protected JdbcTemplate db;
     @Autowired
@@ -78,6 +82,22 @@ public abstract class IntegrationTest {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
     }
 
+    protected HttpResponse<String> postActual(String orderId, String body) throws IOException, InterruptedException {
+        return http.send(HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/actual"))
+                        .header("Content-Type", "application/json; charset=utf-8")
+                        .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(),
+                HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
+    protected HttpResponse<String> postAttempt(String orderId, String jobId) throws IOException, InterruptedException {
+        return send(HttpRequest.newBuilder(uri("/api/orders/" + orderId + "/jobs/" + jobId + "/attempts"))
+                .POST(HttpRequest.BodyPublishers.noBody()));
+    }
+
+    protected HttpResponse<String> send(HttpRequest.Builder request) throws IOException, InterruptedException {
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    }
+
     /** 요청을 보내고 order_id 를 돌려준다 */
     protected String createOrder(String key) throws IOException, InterruptedException {
         return json.readTree(post(key, BODY).body()).get("order_id").stringValue();
@@ -87,11 +107,24 @@ public abstract class IntegrationTest {
         return json.readTree(get(orderId).body());
     }
 
+    protected JsonNode awaitDone(String id) {
+        return await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(15))
+                .until(() -> result(id), result -> result.get("status").stringValue().equals("DONE"));
+    }
+
+    protected void assertError(HttpResponse<String> response, int status, String code, String field) {
+        assertThat(response.statusCode()).isEqualTo(status);
+        JsonNode error = json.readTree(response.body());
+        assertThat(error.get("code").stringValue()).isEqualTo(code);
+        assertThat(error.get("message").stringValue()).isNotBlank();
+        assertThat(error.get("field").isNull() ? null : error.get("field").stringValue()).isEqualTo(field);
+    }
+
     protected int count(String table) {
         return db.queryForObject("SELECT count(*) FROM " + table, Integer.class);
     }
 
-    private URI uri(String path) {
+    protected URI uri(String path) {
         return URI.create("http://localhost:" + port + path);
     }
 }

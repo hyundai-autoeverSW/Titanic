@@ -300,9 +300,13 @@ void ATwinFactory::BeginPlay()
 	StartVehicleLog();
 	Digital = MakeShared<FTwinDigitalView>();
 	const Twin::JValue& SlotSize = Scene.Layout()["yard"]["slot"];
-	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum()))
+	if (!Digital->Init(GetWorld(), VehicleLog, Flow, SlotSize["width"].AsNum(), SlotSize["pitch"].AsNum(), FVector2D(Scene.SizeX(), Scene.SizeY())))
 	{
 		Digital.Reset();
+	}
+	if (GetDefault<UTwinDashboardSettings>()->bSimulation)
+	{
+		SetSimulation(true);
 	}
 	UE_LOG(LogTitanic, Log, TEXT("공장 준비 완료: 묶음 %d개, 슬롯 %d개"), Units.Num(), Views.Num());
 }
@@ -1771,6 +1775,19 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 	return true;
 }
 
+bool ATwinFactory::HasSourceDelay(int32 Source) const
+{
+	return (SourceDelays.IsValidIndex(Source) && SourceDelays[Source].Next < SourceDelays[Source].To)
+		|| Ops.ContainsByPredicate([Source](const FOps& Op) { return Op.Kind == 4 && Op.Ship == Source; });
+}
+
+bool ATwinFactory::IsDelayed(int64 Sequence) const
+{
+	const int32 Source = Sequence > 0 ? static_cast<int32>(Sequence / SourceStride) : 0;
+	const int64 Nth = Sequence % SourceStride;
+	return Source > 0 && SourceDelays.IsValidIndex(Source) && Nth >= SourceDelays[Source].From && Nth < SourceDelays[Source].To;
+}
+
 int32 ATwinFactory::QueueRelocations(const std::vector<Twin::FYardRelocation>& List)
 {
 	if (!bReady || !Flow.IsReady())
@@ -2034,6 +2051,11 @@ void ATwinFactory::SetDigitalView(bool bOn, bool bInstant)
 bool ATwinFactory::IsDigitalView() const
 {
 	return Digital.IsValid() && Digital->IsOn();
+}
+
+bool ATwinFactory::IsDigitalChanging() const
+{
+	return Digital.IsValid() && Digital->IsChanging();
 }
 
 void ATwinFactory::SetProductionTakt(double Seconds)
