@@ -106,6 +106,11 @@ def test_moves_cost_load_time(yard):
     many, _ = M.evaluate(req, None, moves, yard=yard)
     assert many["moved"] == 100 and many["blocked"] == 0
     assert many["amr_work_s"] > 0 and many["load_time_s"] > none["load_time_s"]
+    # AMR 이동 거리 (C-04): 옮긴 만큼 늘어난다. 여기서는 B1 앞줄 차를 B6 끝 칸으로 보내 한 대에 약 1,550 m 이고,
+    # 옮긴 칸에서 다시 싣는 길이 바뀐 만큼이 더해진다 (Unreal 의 가짜 응답 어림은 한 대 180 m, DashOrder OrderMoveM)
+    assert none["amr_distance_m"] > 0
+    per = (many["amr_distance_m"] - none["amr_distance_m"]) / 100
+    assert 1000 < per < 3000
 
 
 def test_reserved_assignment(yard):
@@ -207,3 +212,24 @@ def test_park_default_from_unreal():
     assert M.reserve(40, 30.0, "B") == 15 and M.reserve(16, 30.0, "C") == 8
     assert M.reserve(10, 30.0, "B") == 9            # 고장으로 10조뿐이면 9조까지
     assert M.reserve(28, 0, "A") == 8               # 표에 없는 구역은 식
+
+
+def test_calibration_switch(yard):
+    """C-08 맞추기 스위치. 기본값은 지금 모양과 같고(숫자가 바뀌지 않는다), A(CALIBRATION_A)는 상한을 풀어
+    AMR 고장에 대응안(주차 조를 선적으로)이 효과를 낸다 (MODEL.md "C-08 맞추기 스위치")."""
+    from app.main import get_plan
+    body = json.loads((ROOT / "data" / "demo" / "yard_1000.json").read_text(encoding="utf-8"))
+    plan = get_plan(body["yard"].get("plan_ref", ""))
+    amr = [dict(type="AMR_FAULT", targets=["AMR-B05", "AMR-B17", "AMR-C03"], start_s=body["base_s"], duration_s=21600)]
+    req = dict(body, level="SMALL", events=amr)
+    small = {"B": {"park": 13}, "C": {"park": 7}}   # 계산 서버가 SMALL 로 내는 배분 (주차 조를 선적으로)
+    default, _ = M.evaluate(req, plan, yard=yard, robots_plan=small)
+    same, _ = M.evaluate(req, plan, yard=yard, robots_plan=small, params=dict(use_loaders_cap=True, job_scale=1.0))
+    assert default == same
+    _, b_none = M.evaluate(req, plan, yard=yard)
+    _, b_small = M.evaluate(req, plan, yard=yard, robots_plan=small)
+    _, a_none = M.evaluate(req, plan, yard=yard, params=M.CALIBRATION_A)
+    _, a_small = M.evaluate(req, plan, yard=yard, robots_plan=small, params=M.CALIBRATION_A)
+    # S1 을 다 싣는 시각 (재원 실측: NONE +46분, SMALL −22분). 지금 모양은 거의 그대로, A 는 한 시간 넘게 당긴다
+    assert b_none["done_s"]["S1"] - b_small["done_s"]["S1"] < 15 * 60
+    assert a_none["done_s"]["S1"] - a_small["done_s"]["S1"] > 60 * 60
