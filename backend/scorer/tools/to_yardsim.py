@@ -98,7 +98,7 @@ def check_seq(rows: list[dict], where: str) -> None:
     """Core 는 seq 로 차를 찾는다. vin 으로 seq 를 못 찾은 줄은 빈칸으로 쓰지 않고 막는다"""
     for i, r in enumerate(rows):
         if r.get("seq") is None:
-            raise ValueError(f"{where} {i + 2}번째 줄: seq 를 모름 (vin {r.get('vin')!r} 이 yard.vehicles 와 생산계획서에 없음)")
+            raise ValueError(f"{where} {i + 2}번째 줄: vin {r.get('vin')!r} 의 seq 를 찾지 못함 (yard.vehicles 와 생산계획서에서)")
 
 
 def write_csv(path: Path, header: list[str], rows: list[dict]) -> None:
