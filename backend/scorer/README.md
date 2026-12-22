@@ -16,6 +16,7 @@
 | `model/calibrate.py` | 시제품을 코어로 잰 값(`data/measure/`)과 견준다 |
 | `app/` | 계산 서버(C-05, FastAPI). `main.py` 주소, `planner.py` 대응안 생성(C-01, 연창)이 들어갈 자리, `recommend.py` 추천(C-09, 임시 규칙), `models.py` M3·M4·M7·M8 (도현의 가짜 계산 서버에서 가져옴) |
 | `tests/` | 계산 서버 API 테스트 (`pytest`) |
+| `experiments/` | 조건별 실험(C-07). `run_grid.py`가 조건을 바꿔 네 단계를 돌려 `data/experiments/grid.csv`에 쓴다. 결과와 한계는 `experiments/README.md` |
 | `demo/make_demo.py` | 시연용 생산계획서, 시작할 때의 야적장 상태, 이벤트 본보기를 `data/demo/`에 만든다 |
 | `demo/check_demo.py` | 위 결과를 검사한다. 어긋나면 1 로 끝난다 |
 | `data/` | 만든 결과. 다른 사람이 도구를 돌리지 않고 쓸 수 있게 올려 둔다 |
@@ -44,7 +45,7 @@ cd backend/scorer
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pytest                                   :: 테스트 23개 (API 16, 간이 모형 7)
+pytest                                   :: 테스트 30개
 uvicorn app.main:app --port 8001
 ```
 
@@ -53,8 +54,23 @@ uvicorn app.main:app --port 8001
 - `exit_wait_avg_s`, `exit_wait_max_s`, `amr_distance_m`은 간이 모형이 셈하지 않아 `null`로 준다(api.md 9efae03). 응답에서 빠지지 않는다
 - 요청의 `yard.layout`(칸 수와 `yard_slots.csv`의 FNV-1a 64 hash)이 `data/yard_slots.csv`와 다르면 400 `LAYOUT_MISMATCH`로 거절한다(backend.md). 지금 값 `54e623adc5deb644`
 - `yard.closed_slots`는 `{zone, columns: [처음, 끝], until_s}` 모양을 받는다(api.md 확정). 예전 칸 이름 글자도 받는다
-- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 선적이 빨리 끝나는 것
+- 추천은 기준이 정해지기 전까지 도현의 가짜 계산 서버와 같은 차례로 고른다: 배가 모두 정시인 단계 가운데 `moved`가 가장 적은 것, 없으면 늦는 배가 가장 적은 것, 같으면 못 싣는 차(`not_loaded`)가 적은 것, 그다음 선적이 빨리 끝나는 것
 - 칸 목록에 없는 칸이 오면 빼고 계산한다
+
+### `POST /plan` 바뀐 생산계획 (C-10)
+
+명세 밖의 주소다. 결과를 어디로 낼지는 2026-12-21 그룹 DM 에서 "계산 서버에 따로 주소"(2번)로 먼저 하기로 했다(재원 확인). 대시보드에 보여 줄지는 나중에 정한다. 서버와 Unreal 은 바뀌지 않는다.
+
+- 받는 것: `{plan_ref, next_seq, events}`. M1·M3 본문을 그대로 보내도 된다(`yard.plan_ref`, `yard.next_seq`에서 찾는다)
+- 내는 것: 출고 시각이 바뀐 차만 `{plan_ref, changed, changes: [{seq, vin, factory, ship, plan_off_s, new_plan_off_s, delay_s}]}`. `?format=csv`면 같은 칸의 CSV 를 내려받는다
+- 규칙은 `/evaluate`와 같은 `simple_model.planned_off()`다: `DELIVERY_DELAY`의 공장에서 `start_s` 이후에 나올 앞 `count`대가 `delay_s`만큼 늦고, 뒤따르는 차는 밀리지 않는다(2026-12-18 재원). `next_seq` 앞의 차는 이미 나왔으므로 뺀다
+- 구역 폐쇄와 AMR 고장은 생산계획을 바꾸지 않아 빈 목록이다. 품질 보류는 이벤트 종류에 없어 다루지 않는다
+- 운항계획은 바꾸지 않는다. 늦어진 차가 배에 못 타는지는 `/evaluate`의 `ships`, `not_loaded`로 본다
+
+```
+curl -X POST "localhost:8000/plan?format=csv" -H "Content-Type: application/json" ^
+  -d "{\"plan_ref\": \"production_plan.csv\", \"events\": [{\"type\": \"DELIVERY_DELAY\", \"target\": \"F2\", \"count\": 38, \"delay_s\": 7200, \"start_s\": 36000}]}"
+```
 
 ## 만드는 것
 
@@ -74,7 +90,11 @@ uvicorn app.main:app --port 8001
 
 ### `data/demo/events.json` 이벤트 본보기
 
-`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` 하나씩. 값은 `docs/dashboard/backend.md`의 입력 범위 안이고 api.md 의 예를 따랐다. AMR 고장 기간은 3시간이다(2026-12-18 재원과 정함). 시각은 기본 36000(첫날 10:00)인데 **임시 값이다.** 재원이 시연 시각을 첫날 안으로 정하면 바꾼다. 이 시각의 야적장 상태는 Unreal 이 보내는 것이라 여기서는 만들지 않는다.
+`ZONE_CLOSED`, `AMR_FAULT`, `DELIVERY_DELAY` 하나씩. 값은 `docs/dashboard/backend.md`의 입력 범위 안이고 api.md 의 예를 따랐다. 최종 시연 이벤트(2026-12-21)다: B1 전체 사용 불가 16:00부터 끝까지, AMR B05·B17·C03 6시간, F2 38대 2시간. 접수 시각은 36000(첫날 10:00)이라 `initial_yard.json`(0초)이 아니라 아래 `yard_1000.json`과 함께 써야 한다. 0초 상태와 섞으면 이벤트가 없어도 S1 이 13시간쯤 늦게 나온다(#19 리뷰).
+
+### `data/demo/yard_1000.json` 첫날 10:00 의 야적장 상태
+
+Unreal 이 시연 데이터로 10:00 까지 돌린 뒤 서버에 보낸 요청(M1)의 `yard`를 그대로 옮겼다(측정, 2026-12-21 로컬 통합 시험). `base_s`는 Unreal 이 실제로 보낸 36002 다. 차 2,848대, S1 에 820대 실림, 로봇 B 40조·C 16조. 단계 비교와 시연 숫자는 이 상태로 낸다. 칸 구조(`layout.json`)가 바뀌면 hash 가 달라져 `LAYOUT_MISMATCH`가 나니 Unreal 에서 다시 받아야 한다.
 
 출고 지연 "F2 38대"는 이벤트가 51,170초(첫날 14:13) 전이어야 한다. 그 뒤로는 계획서에 F2 에서 나올 차가 38대보다 적다. `check_demo.py`가 이 조건을 본다.
 

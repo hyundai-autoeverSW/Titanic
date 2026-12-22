@@ -8,8 +8,10 @@
 """
 from __future__ import annotations
 
+import copy
 import csv
 import hmac
+import io
 import logging
 import os
 import sys
@@ -20,10 +22,12 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
-from . import planner
-from .models import EvaluateRequest, EvaluateResponse, RecommendRequest, RecommendResponse
+from . import baseline, planner
+from . import robots as robot_rule
+from .models import (EvaluateRequest, EvaluateResponse, PlanChange, PlanRequest, PlanResponse,
+                     RecommendRequest, RecommendResponse)
 from .recommend import recommend as pick_recommendation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,9 +119,23 @@ async def health():
 def run(req: EvaluateRequest) -> dict:
     body = req.model_dump(mode="json", exclude_none=True)
     yard = get_yard()
+    plan = get_plan(body["yard"].get("plan_ref", ""))
     moves, assignments = planner.propose(body, yard)
-    summary, _ = simple_model.evaluate(body, get_plan(body["yard"].get("plan_ref", "")), moves, assignments, yard=yard)
-    return dict(summary=summary, moves=moves, assignments=assignments)
+    robots = None
+    if body["level"] == "NONE" and not moves and not assignments:
+        summary, _ = baseline.none_result(body, plan, yard, simple_model.evaluate)   # 다른 단계가 먼저 돌렸으면 그 결과
+        return dict(summary=copy.deepcopy(summary), moves=moves, assignments=assignments, robots=None)
+    if body["level"] != "NONE":
+        # 기본 주차 조 수를 알려고 대응 없이 한 번 돌린다. B1 끝까지 폐쇄에서 약 1초라 주문마다 한 번만 (baseline)
+        _, base_detail = baseline.none_result(body, plan, yard, simple_model.evaluate)
+        rule = getattr(planner, "robots", None)
+        if rule:                                        # 연창의 대응안 생성이 배분을 정하면 그쪽을 쓴다
+            robots = rule(body, yard, moves, base_detail["reserve"])
+        else:
+            robots = robot_rule.propose(body, moves, base_detail["reserve"], yard, simple_model.PARAMS["hub_of_lot"],
+                                        simple_model.PARAMS["t_reloc_dedicated"])
+    summary, _ = simple_model.evaluate(body, plan, moves, assignments, yard=yard, robots_plan=robots)
+    return dict(summary=summary, moves=moves, assignments=assignments, robots=robots)
 
 
 @app.post("/evaluate", response_model=EvaluateResponse)
@@ -143,3 +161,32 @@ async def evaluate(req: EvaluateRequest):
 @app.post("/recommend", response_model=RecommendResponse)
 async def recommend(req: RecommendRequest):
     return pick_recommendation(req.results)
+
+
+PLAN_COLUMNS = list(PlanChange.model_fields)
+
+
+@app.post("/plan", response_model=PlanResponse)
+async def revised_plan(req: PlanRequest, format: str = "json"):
+    """C-10 바뀐 생산계획. 출고 지연을 반영해 출고 시각이 바뀐 차만, 원래 값과 새 값을 낸다.
+    ?format=csv 면 같은 칸의 CSV 를 내려받는다. 구역 폐쇄와 AMR 고장은 생산계획을 바꾸지 않는다."""
+    plan_ref = req.plan_ref or (req.yard.plan_ref if req.yard else None)
+    next_seq = req.next_seq if req.next_seq is not None else (req.yard.next_seq if req.yard else None)
+    if not plan_ref:
+        return error(400, "MISSING_FIELD", "plan_ref 가 없습니다.", "plan_ref")
+    if format not in ("json", "csv"):
+        return error(400, "INVALID_FIELD", "format 은 json 또는 csv 입니다.", "format")
+    plan = get_plan(plan_ref)
+    if plan is None:
+        return error(400, "INVALID_FIELD", f"생산계획서 {plan_ref} 를 찾지 못했습니다.", "plan_ref")
+    events = [e.model_dump(mode="json", exclude_none=True) for e in req.events]
+    changes = simple_model.revised_plan(plan, events, next_seq or 0)
+    if format == "csv":
+        out = io.StringIO()
+        w = csv.DictWriter(out, fieldnames=PLAN_COLUMNS, lineterminator="\n")
+        w.writeheader()
+        w.writerows(changes)
+        name = f"plan_changes_{Path(plan_ref).stem}.csv"
+        return Response(content="\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return PlanResponse(plan_ref=Path(plan_ref).name, changed=len(changes), changes=changes, scorer_version=scorer_version())
