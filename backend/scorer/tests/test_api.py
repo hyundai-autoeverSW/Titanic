@@ -14,7 +14,7 @@ from app.main import app
 DEMO = Path(__file__).resolve().parents[1] / "data" / "demo"
 LEVELS = ["NONE", "SMALL", "MEDIUM", "LARGE"]
 SUMMARY_KEYS = {"relocations", "out_of_order", "blocked", "load_time_s", "exit_wait_avg_s", "exit_wait_max_s", "departures", "moved"}
-NULLABLE = {"amr_distance_m"}   # 계산 서버가 셈하지 못하면 null (api.md, 9efae03). 출구 대기는 C-04 에서 셈한다
+NULLABLE = set()   # 계산 서버가 셈하지 못하면 null 이어도 된다 (api.md, 9efae03). 이 계산 서버는 출구 대기와 AMR 이동 거리를 셈한다 (C-04)
 EXAMPLE = Path(__file__).resolve().parents[3] / "docs" / "dashboard" / "examples" / "order_request.json"   # develop 의 Unreal 요청 예시
 
 
