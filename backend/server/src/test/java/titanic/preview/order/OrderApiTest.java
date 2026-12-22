@@ -161,10 +161,13 @@ class OrderApiTest extends IntegrationTest {
         assertThat(job.get("summary").get("load_time_s").intValue()).isEqualTo(93600);
         assertThat(job.get("assignments").isArray()).isTrue();
         assertThat(job.get("moves").get(0).get("to_slot").stringValue()).isEqualTo("A5-031-1");
+        assertThat(job.has("robots")).isFalse();
         assertThat(job.has("failure_reason")).isFalse();
         assertThat(done.get("recommendation")).isEqualTo(json.readTree(FakeScorer.RECOMMENDATION));
         assertThat(done.has("actual")).isTrue();
         assertThat(done.get("actual").isNull()).isTrue();
+        JsonNode medium = done.get("jobs").get(2);
+        assertThat(medium.get("robots").get("B").get("relocate").intValue()).isEqualTo(6);
     }
 
     @Test
@@ -203,19 +206,6 @@ class OrderApiTest extends IntegrationTest {
     void 없는_번호는_404고_모양이_틀린_번호는_400이다() throws Exception {
         assertError(get(UUID.randomUUID().toString()), 404, "NOT_FOUND", "order_id");
         assertError(get("abc"), 400, "INVALID_FIELD", "order_id");
-    }
-
-    private JsonNode awaitDone(String id) {
-        return await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(15))
-                .until(() -> result(id), result -> result.get("status").stringValue().equals("DONE"));
-    }
-
-    private void assertError(HttpResponse<String> response, int status, String code, String field) {
-        assertThat(response.statusCode()).isEqualTo(status);
-        JsonNode error = json.readTree(response.body());
-        assertThat(error.get("code").stringValue()).isEqualTo(code);
-        assertThat(error.get("message").stringValue()).isNotBlank();
-        assertThat(error.get("field").isNull() ? null : error.get("field").stringValue()).isEqualTo(field);
     }
 
     private static List<String> levels(JsonNode body) {
