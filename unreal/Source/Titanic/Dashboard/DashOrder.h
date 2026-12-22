@@ -25,7 +25,8 @@ struct FDashEventInput
 // 단계: NONE, SMALL, MEDIUM, LARGE 차례
 constexpr int32 DashLevels = 4;
 const TCHAR* LevelCode(int32 Level);                       // NONE
-const TCHAR* LevelName(int32 Level);                       // 무대응
+const TCHAR* LevelName(int32 Level);                       // 2단계 · 부분 재배치
+const TCHAR* LevelShort(int32 Level);                      // 2단계
 int32 LevelOf(const FString& Code);                        // 모르면 INDEX_NONE
 
 struct FDashShipEta
@@ -75,6 +76,7 @@ struct FDashImpact
 	FString Hub;
 	int32 FactoryCars = 0;                                 // 출고 지연: 그 공장에서 아직 라인에 있는 차
 	TArray<FString> Factories;                             // 공장 id (출고 지연의 대상)
+	bool bDelayLeft = false;                               // 고른 공장에 앞선 출고 지연이 남아 있다
 };
 
 enum class EDashJob : uint8 { Queued, Running, Done, Failed };
@@ -125,10 +127,13 @@ public:
 	void Submit(const ATwinFactory& Factory, const FDashEventInput& Event);
 	void Tick(double RealTime);                            // 결과 조회와 제한 시간
 	void Retry(int32 Level);                               // 실패한 단계를 다시 계산 (attempts)
-	void Clear() { Order = FDashOrder(); }
+	void Clear() { Order = FDashOrder(); IdempotencyKey.Reset(); bWaiting = false; }
+	void Restore(const FDashOrder& In) { Order = In; bWaiting = false; }      // 다시 실행: 적용했던 응답을 되돌려 놓는다
 	const FDashOrder& Get() const { return Order; }
 
 	static constexpr double PollInterval = 1.0, TimeLimit = 30.0;
+	// 응답을 기다리는 시간. 서버는 DB 가 끊기면 5초를 기다렸다가 500 을 보내므로 그보다 길게 둔다
+	static constexpr float ReplyLimit = 10.0f;
 	// 429 QUEUE_FULL: 이만큼 기다렸다가(Retry-After 가 있으면 그 초) 같은 Idempotency-Key 로 다시 보낸다. BusyTries 번 넘게 차 있으면 그만둔다
 	static constexpr double BusyWait = 5.0;
 	static constexpr int32 BusyTries = 6;

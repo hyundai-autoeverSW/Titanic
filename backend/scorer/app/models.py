@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Optional, Union
+from typing import Annotated, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic_core import PydanticCustomError
 
 
 class Level(str, Enum):
@@ -33,13 +34,26 @@ class Loose(BaseModel):
 class Event(Loose):
     type: str
     target: Optional[str] = None
-    targets: Optional[list[str]] = None
+    # AMR 번호. 'AMR-' 뒤 첫 글자가 인계 구역이다(AMR-B17 → B). 다른 모양이면 400 (Unreal 콘솔이 고장 시간 "6"을 번호로 넣은 적이 있다, 2026-12-21)
+    targets: Optional[list[Annotated[str, Field(pattern=r"^AMR-[A-Za-z][0-9]+$")]]] = None
     amount: Optional[float] = None
     count: Optional[int] = None
     delay_s: Optional[float] = None
     start_s: float
     duration_s: Optional[float] = None
     known_s: Optional[float] = None
+
+    # 종류마다 꼭 있어야 하는 칸 (api.md "이벤트"). 출고 지연에서 빠지면 계산 중에 오류(500)가 났고,
+    # 사용 불가에서 target 이 빠지면 아무 칸도 막지 않은 채 계산했다 (2026-12-22).
+    # AMR 고장도 targets 가 없거나 비면 고장 없이 조용히 계산했다 (#27 리뷰, 연창)
+    @model_validator(mode="after")
+    def _required_by_type(self):
+        need = {"ZONE_CLOSED": ("target",), "DELIVERY_DELAY": ("target", "count", "delay_s"),
+                "AMR_FAULT": ("targets",)}.get(self.type, ())
+        for name in need:
+            if getattr(self, name) in (None, []):
+                raise PydanticCustomError("missing", "{type} 에는 {field} 이 있어야 합니다", dict(type=self.type, field=name))
+        return self
 
 
 # ---------------------------------------------------------------- 6.2 대기장 상태
@@ -122,6 +136,7 @@ class Summary(Loose):
     ships: Optional[list[ShipResult]] = None
     amr_work_s: Optional[int] = None
     amr_distance_m: Optional[int] = None
+    not_loaded: Optional[int] = None                            # 끝까지 막힌 칸에 갇혀 못 싣는 차 (제안, 12-21 재원 동의: M4 summary 에만)
 
 
 class Assignment(BaseModel):
@@ -137,6 +152,12 @@ class Move(BaseModel):
     order: int
 
 
+class RobotSplit(BaseModel):
+    """인계 구역 하나의 로봇 배분 (api.md "로봇 배분 jobs[].robots", 2026-12-21). 없는 칸은 Unreal 기본 규칙"""
+    park: Optional[int] = Field(default=None, ge=1)             # 선적하는 동안 주차하는 조
+    relocate: Optional[int] = Field(default=None, ge=0)         # 재배치 전용 조. moves 가 끝나면 선적 조로 돌아간다
+
+
 # ---------------------------------------------------------------- M4 계산 결과
 
 class EvaluateResponse(BaseModel):
@@ -144,6 +165,7 @@ class EvaluateResponse(BaseModel):
     summary: Summary
     assignments: list[Assignment]
     moves: list[Move]
+    robots: Optional[dict[str, RobotSplit]] = None              # 선택. 무대응과 배분을 바꾸지 않는 단계는 빠진다. 서버가 M5 jobs[].robots 로 넘긴다
     scorer_version: str
     elapsed_ms: int
 
@@ -163,3 +185,30 @@ class RecommendRequest(Loose):
 class RecommendResponse(BaseModel):
     level: Level
     reason: str
+
+
+# ---------------------------------------------------------------- C-10 바뀐 생산계획 (명세 밖, 2026-12-21 그룹 DM 에서 2번으로 정함)
+
+class PlanRequest(Loose):
+    """M1 의 yard.plan_ref, yard.next_seq 와 events 만 받는다. M1/M3 본문을 그대로 보내도 된다(yard 안에서 찾는다)."""
+    plan_ref: Optional[str] = None
+    next_seq: Optional[int] = Field(default=None, ge=0)
+    yard: Optional[YardState] = None
+    events: list[Event] = Field(default_factory=list)
+
+
+class PlanChange(BaseModel):
+    seq: int
+    vin: str
+    factory: str
+    ship: Optional[str] = None
+    plan_off_s: int
+    new_plan_off_s: int
+    delay_s: int
+
+
+class PlanResponse(BaseModel):
+    plan_ref: str
+    changed: int
+    changes: list[PlanChange]
+    scorer_version: str

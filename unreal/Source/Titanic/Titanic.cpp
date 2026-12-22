@@ -8,6 +8,7 @@
 #include "Misc/CoreMisc.h"
 #include "Modules/ModuleManager.h"
 #include "GameFramework/PlayerController.h"
+#include "TwinDigitalView.h"
 #include "TwinFactory.h"
 #include "TwinPawn.h"
 
@@ -72,6 +73,10 @@ struct FVehicleLogTest
 		if (!Factory || Factory->GetVehicleLog().Vehicles().empty())
 		{
 			return World.IsValid();                         // 공장이 준비될 때까지 기다린다
+		}
+		if (Factory->IsSimulation())
+		{
+			Factory->SetSimulation(false);                  // 실시간 모드에서 본다
 		}
 		if (Step++ == 0)
 		{
@@ -174,12 +179,20 @@ FAutoConsoleCommandWithWorldAndArgs GCmdVehicles(
 	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdDigital(
-	TEXT("Titanic.Digital"), TEXT("디지털 보기 (파란 선). on | off, 인자가 없으면 바꾼다."),
+	TEXT("Titanic.Digital"), TEXT("디지털 보기 (파란 선). on | off | hold 0.5 (바뀌는 도중에 멈춤), 인자가 없으면 바꾼다."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 	{
 		const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString();
-		WithFactory(World, [&Verb](ATwinFactory& F)
+		WithFactory(World, [&Verb, &Args](ATwinFactory& F)
 		{
+			if (Verb == TEXT("hold"))
+			{
+				if (FTwinDigitalView* View = F.GetDigitalView())
+				{
+					View->Hold(Args.Num() > 1 ? FCString::Atof(*Args[1]) : 0.5f);
+				}
+				return;
+			}
 			F.SetDigitalView(Verb == TEXT("on") || Verb == TEXT("1") ? true : Verb == TEXT("off") || Verb == TEXT("0") ? false : !F.IsDigitalView());
 		});
 	}));
