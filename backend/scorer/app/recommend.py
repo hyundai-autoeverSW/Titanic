@@ -11,7 +11,7 @@
 같아도 "늦는 배가 가장 적은 단계"라고 써서, 실제로 가른 기준(선적 시간)이 대시보드에 보이지 않았다.
 선적 시간 차이가 한 시간이 안 되면 숫자 없이 "조금"으로 쓴다(NOISE_S). 고르는 차례는 그대로다.
 """
-from .models import LEVEL_ORDER, LevelResult, RecommendResponse
+from .models import LEVEL_ORDER, Event, LevelResult, RecommendResponse
 
 NAME = {"NONE": "무대응", "SMALL": "덜 바꿈", "MEDIUM": "중간", "LARGE": "많이 바꿈"}
 
@@ -70,7 +70,7 @@ def _with_base(best: LevelResult, base: LevelResult | None, lead: str) -> str:
     return " ".join(sentences)
 
 
-def recommend(results: list[LevelResult]) -> RecommendResponse:
+def recommend(results: list[LevelResult], events: list[Event] | None = None) -> RecommendResponse:
     base = next((r for r in results if r.level.value == "NONE"), None)
     with_ships = [r for r in results if r.summary.ships]
     if with_ships:
@@ -80,7 +80,13 @@ def recommend(results: list[LevelResult]) -> RecommendResponse:
             if best.level.value == "NONE":
                 reason = "무대응으로도 배가 모두 제때 떠나 바꾸지 않습니다."
             else:
-                reason = f"배가 모두 제때 떠나는 단계 가운데 옮기는 차가 가장 적습니다({best.summary.moved}대)."
+                closing = any(e.type == "ZONE_CLOSED" for e in events or [])
+                if not best.summary.moved and closing:
+                    # 대응안을 적용하면 곧 닫힐 칸에 새 차를 세우지 않는다. 모형(simple_model park_closes)과
+                    # Unreal(ec44c1a)이 같다. 카드에는 0대 옮김만 보여서 왜 나아지는지 적는다 (B1 50%, 2026-12-22 연창 동의)
+                    reason = "곧 닫힐 칸에 새 차를 세우지 않아, 차를 옮기지 않고도 배가 모두 제때 떠납니다."
+                else:
+                    reason = f"배가 모두 제때 떠나는 단계 가운데 옮기는 차가 가장 적습니다({best.summary.moved}대)."
                 if base is not None and _late(base):
                     reason += f" 무대응이면 {_late(base)}척이 늦습니다."
         else:

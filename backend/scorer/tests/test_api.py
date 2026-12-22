@@ -133,6 +133,24 @@ def test_recommend_reason(client, results, want, has, lacks):
     assert not any(s in body["reason"] for s in lacks), body["reason"]
 
 
+B1_HALF = [dict(type="ZONE_CLOSED", target="B1", amount=0.5, start_s=57600, duration_s=43200)]
+
+
+@pytest.mark.parametrize("events, has, lacks", [
+    # B1 50% 12시간: 차를 안 옮겨도 대응안이면 곧 닫힐 칸에 새 차를 세우지 않아 제때 떠난다. 그 까닭을 쓴다
+    (B1_HALF, ["곧 닫힐 칸에 새 차를 세우지 않아", "무대응이면 1척이 늦습니다"], ["가장 적습니다"]),
+    # 구역 폐쇄가 아니면 그 까닭을 쓰지 않는다
+    ([], ["가장 적습니다(0대)"], ["곧 닫힐 칸"]),
+])
+def test_recommend_reason_zone_no_moves(client, events, has, lacks):
+    results = [_result("NONE", 0, 238176, late=1)] + [_result(lv, 0, 232776, late=0) for lv in ("SMALL", "MEDIUM", "LARGE")]
+    body = client.post("/recommend", json=dict(events=events, results=results)).json()
+    want = "SMALL"
+    assert body["level"] == want
+    assert all(s in body["reason"] for s in has), body["reason"]
+    assert not any(s in body["reason"] for s in lacks), body["reason"]
+
+
 def test_unreal_example(client):
     """develop 의 api.md 예시 요청(closed_slots 범위 모양, layout, ships[].load_start_s, vehicles[].plan_off_s)을 받는다."""
     m1 = json.loads(EXAMPLE.read_text(encoding="utf-8"))
