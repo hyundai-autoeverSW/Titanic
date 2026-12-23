@@ -10,6 +10,7 @@
 | 2 | 네 단계의 계산이 끝날 때까지 조회한다 | `GET /api/orders/{order_id}` | M5 |
 | 3 | 실패한 단계 카드의 `다시 계산` | `POST /api/orders/{order_id}/jobs/{job_id}/attempts` | 202 |
 | 4 | 단계 하나를 골라 이어서 재생하고, 끝나면 실제값을 보낸다 | `POST /api/orders/{order_id}/actual` | M6 → 200 |
+| 5 | 계산 중 `취소` | `POST /api/orders/{order_id}/cancel`, 본문 없음 | 200 `{"order_id", "status"}`. 남은 단계만 `CANCELLED`. 이미 끝난 요청은 `DONE` |
 
 AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시뮬레이션이 직접 계산하므로 서버 API 가 필요 없다. 고른 단계는 따로 보내지 않고 M6 의 `level` 로 남는다.
 

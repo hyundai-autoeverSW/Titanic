@@ -67,6 +67,7 @@ backend/server/
 | `GET /api/orders/{orderId}/jobs`                   | 작업 목록(시도 번호, 상태, 실패 사유, 걸린 시간)         | 200                                                                   |
 | `POST /api/orders/{orderId}/jobs/{jobId}/attempts` | 실패한 작업을 다시 돌린다. 기존 행은 두고 새 시도를 만든다 | 202 + 작업 번호, 시도 번호, 상태. 없으면 404, 실패한 작업이 아니거나 실제값이 있으면 409, 줄이 차면 429 |
 | `POST /api/orders/{orderId}/actual`                | 고른 단계와 Unreal 이 잰 실제값을 한 번만 기록한다       | 200, 빈 본문. 틀리면 400, 없으면 404, 이미 있으면 409                 |
+| `POST /api/orders/{orderId}/cancel` | 남은 작업을 CANCELLED 로 바꾼다. 돌던 계산은 끊지 않고 결과만 버린다 | 200 + 요청 상태. 여러 번 보내도 같다. 없으면 404 |
 
 `POST /api/orders` 에는 `Idempotency-Key` 헤더가 꼭 있어야 한다. 없으면 400 이다. 같은 키가 이미 있으면 본문이 같을 때는 처음의 202 와 같은 답을 주고, 다를 때는 409 다.
 

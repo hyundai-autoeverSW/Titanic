@@ -20,6 +20,7 @@ import titanic.preview.job.dto.LastAttempt;
 import titanic.preview.job.entity.Attempt;
 import titanic.preview.job.entity.AttemptStatus;
 import titanic.preview.job.repository.AttemptRepository;
+import titanic.preview.order.dto.OrderCancelled;
 import titanic.preview.order.repository.OrderRepository;
 import titanic.preview.scorer.dto.EvaluateResult;
 import titanic.preview.scorer.dto.RecommendRequest.LevelSummary;
@@ -102,6 +103,23 @@ public class JobService {
     }
 
     /**
+     * 요청의 남은 작업을 취소한다. 끝난 작업은 그대로 두고, 이미 끝났거나 취소된 요청이면 바꾸는 것 없이 지금 상태를 돌려준다.
+     * 돌고 있던 계산은 끊지 않는다. 결과가 오면 RUNNING 이 아니라서 markDone, markFailed 가 0행을 바꾸고 버려진다.
+     */
+    @Transactional
+    public OrderCancelled cancel(UUID orderId) {
+        // complete, fail 과 같은 순서(요청 행 → 시도 행)로 잠근다
+        if (orders.lock(orderId) == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "그런 번호의 요청이 없습니다.", "order_id");
+        }
+        int cancelled = attempts.cancelUnfinished(orderId, Instant.now());
+        AttemptStatus status = AttemptStatus.ofOrder(
+                attempts.findLastAttempts(orderId).stream().map(LastAttempt::getStatus).toList());
+        log.info("요청 취소. order={} cancelled={} status={}", orderId, cancelled, status);
+        return new OrderCancelled(orderId, status);
+    }
+
+    /**
      * 실패한 작업을 다시 줄 세운다. 앞 시도는 고치지 않고 새 시도를 만든다.
      * complete, fail 처럼 요청 행을 먼저 잠근다. 그래서 일꾼이 FAILED 로 바꾸는 중이면 그 커밋을 기다렸다가 읽고,
      * 같은 단계에 동시에 온 요청도 한 번에 하나씩만 지나간다.
@@ -122,6 +140,9 @@ public class JobService {
         }
         if (last.getStatus() == AttemptStatus.DONE) {
             throw conflict("이미 계산이 끝난 단계입니다.");
+        }
+        if (last.getStatus() == AttemptStatus.CANCELLED) {
+            throw conflict("취소된 단계입니다. 새로 요청해 주세요.");
         }
         if (last.getStatus() != AttemptStatus.FAILED) {
             throw conflict("아직 계산 중인 단계입니다.");
