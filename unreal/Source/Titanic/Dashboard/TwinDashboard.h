@@ -57,6 +57,7 @@ public:
 	bool CanDrive() const;
 	bool BeginDrive();                                     // 바꿀 수 있으면 true. 결과 요약은 닫는다
 	void SeekTo(double T);                                 // 뒤로 가면 그때까지 적용한 대응안을 다시 적용한다
+	double NextStop() const;                               // 끝으로 단추가 갈 시각: 다음 출항. 재던 배가 출항 시각을 넘겼으면 측정이 끝나는 때. 없으면 음수
 
 	// 공장 좌표 (m) 의 점을 이 위젯 안의 위치로. 카메라 뒤면 false
 	bool Project(const FVector& World, const FGeometry& Geometry, FVector2f& Out) const;
@@ -77,6 +78,8 @@ public:
 	int32 GetPreview() const { return PreviewLevel; }
 	// 지금 상태의 요청 본문을 Saved/Dashboard/order_request.json 에 (Name 이 있으면 order_request_<Name>.json)
 	bool SaveRequest(FString& Path, const FString& Name = FString()) const;
+	// 재는 중인(또는 다 잰) 대응안의 시간대에서 조마다 쓴 시간과 차마다 출구에서 기다린 시간을 Saved/Dashboard 에 CSV 둘로 쓴다
+	bool SaveWork(FString& Path, const FString& Name) const;
 
 	// 적용한 대응안의 측정과 결과 요약
 	const FDashRun& GetRun() const { return *Run; }
