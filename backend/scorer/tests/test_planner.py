@@ -217,3 +217,24 @@ def test_arrivals_match_model(demo, plan):
     assert sorted((t, seq, r["vin"]) for t, seq, r in got) == want
     late = [r["vin"] for r in plan if int(r["seq"]) >= y["next_seq"] and r["vin"] in parked]
     assert len(late) == 4 and not {r["vin"] for _, _, r in got} & set(late)
+
+
+def test_destination_index_matches_fillable(yard, demo):
+    """받을 칸 찾기가 들고 있는 줄마다 다음 칸 목록이 차를 옮겨도 fillable 로 처음부터 훑은 것과 같다."""
+    req = request(demo, "LARGE")
+    closed = planner.closed_slots(req, yard)
+    state = planner._Plan(req, yard, closed)
+    lots = sorted(state.by_lot)
+
+    def check():
+        for lot in lots:
+            reach = planner._by_reach(yard, lot, None)
+            got = [sl for _, sl in state._candidates(lot, reach) if state.fillable(sl)]
+            assert got == [sl for sl in reach if state.fillable(sl)]
+
+    check()
+    parked = [sl for sl in yard.order if state.parked(sl)]
+    for sl in parked[::97][:40]:                # 여러 주차장에서 차를 빼고 다른 칸에 세운다
+        state.move(sl)
+        check()
+    assert state.moves
