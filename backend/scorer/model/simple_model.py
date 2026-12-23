@@ -61,6 +61,9 @@ PARAMS = dict(
     # 재배치 전용 조 {"B": n, "C": m}. 예전 시험용 칸(run_grid.py --reloc-pairs). 이제는 evaluate 의 robots_plan 의 relocate 와 같다.
     # robots_plan 에 그 구역의 relocate 가 있으면 그쪽을 쓴다
     reloc_pairs=None,
+    # 참이면 잰 배(base_s 뒤에 처음 떠나는 배)만 싣는다고 보고 요약 숫자를 그 배가 다 실릴 때까지로 센다. Unreal·yardsim 의 실제값(M6)과
+    # 같은 구간이다(docs/dashboard/README.md "실제값", backend.md load_time_s). 계산 서버 응답은 거짓(두 배 모두)이고 비교(tools)에서만 켠다
+    measure_next_ship=False,
     t_reloc_dedicated=480.0,                        # 재배치 전용 조가 한 대를 옮기는 시간. 대기 자리에서 나가 옮기고 돌아오며 열이 비기를 기다린 것까지 (실측 약 8분, api.md 2026-12-21)
 )
 
@@ -401,6 +404,9 @@ def evaluate(req, plan=None, moves=(), assignments=(), yard=None, params=None, r
     for k, r in sailing.items():                    # yard.ships 가 없거나 load_start_s 가 빠졌으면 운항 계획에서 채운다
         s = ships.setdefault(k, dict(ship=k, departure_s=int(float(r["departure_s"])), capacity=int(r["capacity"]), loaded=0))
         s.setdefault("load_start_s", int(float(r["load_start_s"])))
+    if p.get("measure_next_ship"):                  # 잰 배만 (Unreal 실제값과 같은 구간). 다른 배의 차는 싣지 않는 차로 남아 앞을 막으면 옮긴다
+        nxt = min((s for s in ships.values() if s["departure_s"] > base), key=lambda s: s["departure_s"], default=None)
+        ships = {nxt["ship"]: nxt} if nxt else {}
     detail = {"unknown_slots": unknown, "faults": len(fault_list), "closures": [len(c[0]) for c in closes]}
 
     # 미리 알린 사용 불가(start_s > base_s)에 무대응이 아닌 단계를 적용하면, 그때부터 막힐 칸에 새 차를 세우지 않는다.
