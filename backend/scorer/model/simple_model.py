@@ -66,6 +66,7 @@ PARAMS = dict(
     # 열이 빈 줄부터 맡기고, 길이 막힌 줄은 건너뛰며, 오래 못 옮기면 남은 줄을 포기한다. 거짓이면 목록 차례대로 기준 시각에 옮긴다고 본다.
     # 아래 세 시간은 yardsim(develop d09db2a 코어)의 B1 끝까지 폐쇄 MEDIUM 558건 평균 (측정, 2026-12-22)
     reloc_queue=False,
+    reloc_inner_first=True,     # 코어 f4c851a 부터. False 면 그 전 코어(안쪽 칸 길을 막는 줄도 바로 맡김)
     t_reloc_job=456.0,                              # 전용 조가 한 대에 쓰는 시간 (일 시작부터 대기 자리로 돌아오기까지)
     t_reloc_col_from=206.0,                         # 일 시작부터 꺼내는 열을 다 쓰기까지
     t_reloc_col_to=365.0,                           # 일 시작부터 넣는 열을 다 쓰기까지
@@ -276,8 +277,9 @@ def job_time(yard, slot, ship, deck_extra, p):
 def reloc_queue(yard, occ, lines, pairs, closes, base, p):
     """재배치 전용 조 pairs 개가 목록 lines [(vin, from, to)] 를 옮기는 차례. Unreal 코어 TwinYard PumpRelocations 를 줄여 옮겼다.
     - 가장 먼저 비는 조가 비기 20초 전에 다음 줄을 정한다. 목록 차례대로 보되, 꺼낼 차나 넣을 칸까지 길이 막힌 줄은 뒤로 미룬다.
+    - 옮겨 세우면 같은 열의 더 안쪽에 잡아 둔 칸(남은 줄의 넣을 칸)으로 갈 길이 막히는 줄은 미뤄 안쪽부터 채운다.
+      그런 줄만 남아 30분(give_up / 2) 동안 아무것도 못 옮기면 그때 맡긴다 (코어 CutsReserved, 2026-12-22 f4c851a).
     - 꺼내는 열과 넣는 열이 곧(90초 안에) 비는 줄을 먼저 맡기고, 없으면 목록에서 가장 앞선 줄을 맡긴다.
-      그래서 같은 열의 통로 쪽 칸이 먼저 차면 안쪽 칸으로 가는 줄은 길이 막힌다.
     - 사용 불가가 시작된 칸에서 꺼내거나 그 칸으로 넣는 줄은 지운다(closed). 한 시간 동안 아무것도 못 옮기면 남은 줄을 포기한다(stuck).
     줄임: 길과 로봇끼리 비켜 가기는 보지 않고, 한 대의 시간과 열을 쓰는 시간은 평균(t_reloc_job, t_reloc_col_from, t_reloc_col_to)으로 둔다.
     새로 들어오는 차, 선적으로 칸을 떠나는 차는 보지 않는다. occ 를 고친다.
@@ -296,6 +298,16 @@ def reloc_queue(yard, occ, lines, pairs, closes, base, p):
         return (("N" in c["exits"] and all(x not in occ for x in sl[i + 1:]))
                 or ("S" in c["exits"] and all(x not in occ for x in sl[:i])))
 
+    def cuts(b, reserved):                          # b 에 세우면 지금 닿는 같은 열의 잡아 둔 칸에 못 닿게 되는가 (코어 CutsReserved)
+        rows = [r for r in yard.columns[col(b)]["slots"] if r != b and r in reserved and reach(r)]
+        if not rows:
+            return False
+        occ[b] = None                               # 잠깐 세워 본다
+        try:
+            return any(not reach(r) for r in rows)
+        finally:
+            del occ[b]
+
     queue = list(lines)
     now = progress = float(base)
     done, stuck, closed = [], 0, 0
@@ -309,9 +321,13 @@ def reloc_queue(yard, occ, lines, pairs, closes, base, p):
             queue = left
             if not queue:
                 break
-        pick = later = None
+        pick = later = cut = None
+        reserved = {ln[2] for ln in queue}
         for i, (vin, a, b) in enumerate(queue):
             if b not in occ and reach(a) and reach(b):
+                if p["reloc_inner_first"] and cuts(b, reserved):
+                    cut = i if cut is None else cut
+                    continue
                 if max(busy.get(col(a), -FOREVER), busy.get(col(b), -FOREVER)) <= t + soon:
                     pick = i
                     break
@@ -319,6 +335,8 @@ def reloc_queue(yard, occ, lines, pairs, closes, base, p):
                     later = i
         if pick is None:
             pick = later
+        if pick is None and t - progress > give_up / 2:
+            pick = cut
         if pick is None:
             if t - progress > give_up:
                 stuck += len(queue)
