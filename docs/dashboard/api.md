@@ -83,9 +83,9 @@ AMR 상태(위치, 작업, 배터리)와 야적장 점유 현황은 Unreal 시�
 
 | 칸 | 화면 |
 | --- | --- |
-| `status` | `RUNNING` 이면 계산 중 표시, `DONE` 이면 비교 화면 |
+| `status` | `RUNNING` 이면 계산 중 표시, `DONE` 이면 비교 화면, `CANCELLED` 이면 취소된 요청(다시 계산할 수 없음) |
 | `actual` | M6 으로 실제값을 받기 전에는 `null`, 받은 뒤에는 M6 본문 그대로 `{level, summary}` |
-| `jobs[].level`, `status` | 카드 넷: 무대응, 덜 바꿈, 중간, 많이 바꿈 |
+| `jobs[].level`, `status` | 카드 넷: 무대응, 덜 바꿈, 중간, 많이 바꿈. 취소된 단계는 `CANCELLED` |
 | `jobs[].summary` | 카드의 숫자 (아래 요약 숫자) |
 | `jobs[].moves` | 재배치 미리 보기의 실선(서 있는 차)과 재배치 차량 목록 |
 | `jobs[].assignments` | 재배치 미리 보기의 점선(아직 주차하지 않은 차가 갈 칸) |

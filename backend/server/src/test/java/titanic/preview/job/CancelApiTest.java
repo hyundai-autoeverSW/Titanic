@@ -104,7 +104,21 @@ class CancelApiTest extends IntegrationTest {
         HttpResponse<String> response = postAttempt(id, result(id).get("jobs").get(0).get("job_id").stringValue());
 
         assertError(response, 409, "CONFLICT", null);
-        assertThat(json.readTree(response.body()).get("message").stringValue()).startsWith("취소된 단계입니다.");
+        assertThat(json.readTree(response.body()).get("message").stringValue()).startsWith("취소된 요청입니다.");
+    }
+
+    @Test
+    void 취소된_단계가_있으면_실패한_단계도_다시_계산할_수_없다() throws Exception {
+        runner.stop();
+        String id = createOrder("k1");
+        setStatus(id, "NONE", "FAILED", "TIMEOUT");
+        postCancel(id);
+
+        HttpResponse<String> response = postAttempt(id, result(id).get("jobs").get(0).get("job_id").stringValue());
+
+        assertError(response, 409, "CONFLICT", null);
+        assertThat(json.readTree(response.body()).get("message").stringValue()).startsWith("취소된 요청입니다.");
+        assertThat(statuses(id)).containsExactly("FAILED", "CANCELLED", "CANCELLED", "CANCELLED");
     }
 
     @Test

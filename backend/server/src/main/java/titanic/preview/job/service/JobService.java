@@ -130,7 +130,8 @@ public class JobService {
             throw new ApiException(ErrorCode.NOT_FOUND, "그런 번호의 요청이 없습니다.", "order_id");
         }
         // 잠근 뒤에 읽어야 한다. 잠그기 전에 읽은 상태는 기다리는 동안 바뀌었을 수 있다
-        LastAttempt last = attempts.findLastAttempts(orderId).stream()
+        List<LastAttempt> all = attempts.findLastAttempts(orderId);
+        LastAttempt last = all.stream()
                 .filter(attempt -> attempt.getJobId().equals(jobId))
                 .findFirst()
                 .orElseThrow(() -> new ApiException(ErrorCode.NOT_FOUND, "그 요청에 없는 단계입니다.", "job_id"));
@@ -138,11 +139,12 @@ public class JobService {
         if (orders.existsByIdAndActualLevelIsNotNull(orderId)) {
             throw conflict("이미 실제값이 기록된 요청입니다.");
         }
+        // 취소된 단계는 다시 돌리지 않으므로 넷이 다 DONE 이 될 수 없다. 실패한 단계만 다시 계산해도 추천이 나오지 않는다
+        if (all.stream().anyMatch(attempt -> attempt.getStatus() == AttemptStatus.CANCELLED)) {
+            throw conflict("취소된 요청입니다. 새로 요청해 주세요.");
+        }
         if (last.getStatus() == AttemptStatus.DONE) {
             throw conflict("이미 계산이 끝난 단계입니다.");
-        }
-        if (last.getStatus() == AttemptStatus.CANCELLED) {
-            throw conflict("취소된 단계입니다. 새로 요청해 주세요.");
         }
         if (last.getStatus() != AttemptStatus.FAILED) {
             throw conflict("아직 계산 중인 단계입니다.");
