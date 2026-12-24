@@ -1,7 +1,8 @@
 // 최적화 전후를 같은 조건으로 재는 명령.
-//   Titanic.Bench <이름> [시점 이름의 일부] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
+//   Titanic.Bench <이름> [시점 이름의 일부, 여러 개는 + 로] [quit]   시점마다 6초를 두고 10초를 잰다. 결과는 Saved/Bench/<이름>/
 //   Titanic.Frames <이름> <장소> <시각> <배속> [장 수] [회전 도/초] [디지털] [quit]   시간을 1/30초로 고정하고 이어지는 화면을 그대로 남긴다. 결과는 Saved/Screenshots/Frames/<이름>/
 //   Titanic.AA <이름> [방식 이름의 일부 | @목록 파일] [quit]   안티에일리어싱 방식마다 멈춘 화면, 카메라를 돌리는 화면, 프레임 시간을 남긴다. 결과는 Saved/AA/<이름>/
+//   Titanic.Shots <목록 파일> [quit]   한 줄에 "이름|기다릴 초|명령|명령". 명령을 실행하고 기다린 뒤 한 장씩 남긴다. 결과는 Saved/Screenshots/Shots/
 #include "Containers/Ticker.h"
 #include "DynamicRHI.h"
 #include "Engine/Engine.h"
@@ -127,10 +128,17 @@ struct FBench
 
 	FString Folder() const { return FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Label)); }
 
+	// 이름의 일부를 + 로 여러 개 적을 수 있다
+	bool Wanted(const FString& Name) const
+	{
+		TArray<FString> Parts;
+		Filter.ParseIntoArray(Parts, TEXT("+"));
+		return Parts.IsEmpty() ? !Name.StartsWith(TEXT("look_")) : Parts.ContainsByPredicate([&Name](const FString& Part) { return Name.Contains(Part); });
+	}
+
 	bool Next()
 	{
-		while (Index < UE_ARRAY_COUNT(Scenarios) && (Filter.IsEmpty() ? FString(Scenarios[Index].Name).StartsWith(TEXT("look_"))
-			: !FString(Scenarios[Index].Name).Contains(Filter)))
+		while (Index < UE_ARRAY_COUNT(Scenarios) && !Wanted(Scenarios[Index].Name))
 		{
 			++Index;
 		}
@@ -291,10 +299,10 @@ struct FSoak
 	TWeakObjectPtr<UWorld> World;
 	FString Name;
 	float Minutes = 20.0f, Total = 0.0f, Elapsed = 0.0f;
-	int32 Frames = 0;
+	int32 Frames = 0, Over50 = 0;                          // Over50: 50 ms 를 넘긴 프레임
 	double Game = 0.0, Gpu = 0.0, Evaluate = 0.0, Apply = 0.0, Longest = 0.0;
 	bool bQuit = false;
-	FString Table = TEXT("real_s,sim_s,scale,fps,longest_ms,game_ms,gpu_ms,evaluate_ms,apply_ms,physical_mb,virtual_mb,objects,vehicles,parked\n");
+	FString Table = TEXT("real_s,sim_s,scale,fps,longest_ms,game_ms,gpu_ms,evaluate_ms,apply_ms,physical_mb,virtual_mb,objects,vehicles,parked,over50\n");
 
 	bool Tick(float DeltaTime)
 	{
@@ -311,6 +319,8 @@ struct FSoak
 		Evaluate += Factory->GetEvaluateMs();
 		Apply += Factory->GetApplyMs();
 		Longest = FMath::Max(Longest, DeltaTime * 1000.0);
+		Over50 += DeltaTime > 0.05f ? 1 : 0;
+		UE_CLOG(DeltaTime > 0.045f, LogTitanic, Display, TEXT("[오래] 긴 프레임 %.0f ms (%.0f초)"), DeltaTime * 1000.0f, Total);
 		if (Elapsed < 30.0f)
 		{
 			return true;
@@ -321,14 +331,14 @@ struct FSoak
 			Parked += Slot.Vehicle >= 0 ? 1 : 0;
 		}
 		const FPlatformMemoryStats Memory = FPlatformMemory::GetStats();
-		const FString Row = FString::Printf(TEXT("%.0f,%.0f,%.0f,%.1f,%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%d,%d"), Total, Factory->GetSimTime(), Factory->TimeScale, Frames / Elapsed, Longest,
+		const FString Row = FString::Printf(TEXT("%.0f,%.0f,%.0f,%.1f,%.0f,%.2f,%.2f,%.2f,%.2f,%.0f,%.0f,%d,%d,%d,%d"), Total, Factory->GetSimTime(), Factory->TimeScale, Frames / Elapsed, Longest,
 			Game / Frames, Gpu / Frames, Evaluate / Frames, Apply / Frames, Memory.UsedPhysical / 1048576.0, Memory.UsedVirtual / 1048576.0,
-			GUObjectArray.GetObjectArrayNumMinusAvailable(), static_cast<int32>(Factory->GetVehicleLog().Vehicles().size()), Parked);
+			GUObjectArray.GetObjectArrayNumMinusAvailable(), static_cast<int32>(Factory->GetVehicleLog().Vehicles().size()), Parked, Over50);
 		Table += Row + TEXT("\n");
 		UE_LOG(LogTitanic, Display, TEXT("[오래] %s"), *Row);
 		FFileHelper::SaveStringToFile(Table, *FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Bench"), Name + TEXT(".csv")));
 		Elapsed = 0.0f;
-		Frames = 0;
+		Frames = Over50 = 0;
 		Game = Gpu = Evaluate = Apply = Longest = 0.0;
 		if (Total < Minutes * 60.0f)
 		{
@@ -482,6 +492,86 @@ struct FAntiAliasingTest
 		return true;
 	}
 };
+
+struct FShots
+{
+	TWeakObjectPtr<UWorld> World;
+	TArray<FString> Lines;
+	bool bQuit = false, bTaken = false;
+	int32 Index = -1, Frames = 0, Hold = 0;
+	float Elapsed = 0.0f, Wait = 0.0f, Span = 0.0f;
+	double Gpu = 0.0;
+	FString Name;
+
+	bool Tick(float DeltaTime)
+	{
+		const ATwinFactory* Factory = ATwinFactory::Find(World.Get());
+		if (!World.IsValid())
+		{
+			return false;
+		}
+		if (!Factory || !PawnOf(World.Get()) || Factory->GetVehicleLog().Vehicles().empty())
+		{
+			return true;                                    // 공장이 준비될 때까지 기다린다
+		}
+		Elapsed += DeltaTime;
+		if (Index >= 0 && Elapsed > Wait * 0.6f)
+		{
+			++Frames;
+			Span += DeltaTime;
+			Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+		}
+		if (Elapsed < Wait || (Hold > 0 && --Hold > 0))
+		{
+			return true;
+		}
+		if (Index >= 0 && Hold == 0 && !bTaken)
+		{
+			bTaken = true;
+			Hold = 4;                                       // 사진이 찍히기 전에 다음 명령을 실행하지 않는다
+			UE_LOG(LogTitanic, Display, TEXT("[Shots] %s fps %.1f gpu %.2f ms"), *Name, Frames / FMath::Max(Span, 0.001f), Gpu / FMath::Max(Frames, 1));
+			FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Screenshots/Shots") / (Name + TEXT(".png"))), false, false);
+			return true;
+		}
+		bTaken = false;
+		Elapsed = Span = 0.0f;
+		Gpu = 0.0;
+		Frames = 0;
+		if (++Index >= Lines.Num())
+		{
+			if (bQuit)                                      // 마지막 사진이 저장된 뒤에 끝낸다
+			{
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([](float) { FPlatformMisc::RequestExit(false); return false; }), 2.0f);
+			}
+			return false;
+		}
+		TArray<FString> Parts;
+		Lines[Index].ParseIntoArray(Parts, TEXT("|"));
+		Name = Parts.Num() > 0 ? Parts[0] : TEXT("end");
+		Wait = Parts.Num() > 1 ? FCString::Atof(*Parts[1]) : 1.0f;
+		for (int32 I = 2; I < Parts.Num(); ++I)
+		{
+			GEngine->Exec(World.Get(), *Parts[I]);
+		}
+		return true;
+	}
+};
+
+FAutoConsoleCommandWithWorldAndArgs GCmdShots(
+	TEXT("Titanic.Shots"), TEXT("목록 파일의 명령을 차례로 실행하며 화면을 남긴다. 인자: <파일> [quit]"),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		TSharedRef<FShots> Shots = MakeShared<FShots>();
+		Shots->World = World;
+		Shots->bQuit = Args.Contains(TEXT("quit"));
+		if (Args.IsEmpty() || !FFileHelper::LoadFileToStringArray(Shots->Lines, *Args[0]))
+		{
+			UE_LOG(LogTitanic, Warning, TEXT("Titanic.Shots: 목록 파일을 읽지 못했습니다"));
+			return;
+		}
+		Shots->Lines.RemoveAll([](const FString& Line) { return !Line.Contains(TEXT("|")); });
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Shots](float DeltaTime) { return Shots->Tick(DeltaTime); }));
+	}));
 
 FAutoConsoleCommandWithWorldAndArgs GCmdAntiAliasing(
 	TEXT("Titanic.AA"), TEXT("안티에일리어싱 방식을 견준다. 인자: <이름> [방식 이름의 일부] [quit]"),

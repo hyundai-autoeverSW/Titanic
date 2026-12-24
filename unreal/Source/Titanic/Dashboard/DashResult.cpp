@@ -82,7 +82,7 @@ FString EtaText(const FDashShipEta* E)
 	return FString::Printf(TEXT("%s · %s"), *TimeOfDay(E->ExpectedS), E->bOnTime ? TEXT("정시") : TEXT("지연"));
 }
 
-// 배 하나의 선적 시간(base_s 부터). 응답에는 배별 끝난 시각이 없어, 정시인 배는 늦어도 언제까지인지만 안다
+// 배 하나의 선적 시간(base_s 부터). 응답에 배별 끝난 시각(done_s)이 없으면, 정시인 배는 늦어도 언제까지인지만 안다
 struct FShipLoad
 {
 	double Seconds = -1.0;                                   // 음수면 모름
@@ -98,6 +98,10 @@ FShipLoad ShipLoad(const FDashOrder& O, int32 Level, const FString& Ship)
 	if (O.bFake)
 	{
 		Out.Seconds = S.LoadTimeS;                              // 가짜 응답의 load_time_s 는 먼저 떠나는 배만이다
+	}
+	else if (E && E->DoneS >= BaseS)
+	{
+		Out.Seconds = E->DoneS - BaseS;
 	}
 	else if (E && E->bOnTime)
 	{
@@ -124,7 +128,7 @@ FString ShipLoadText(const FShipLoad& L)
 	return L.Seconds < 0.0 ? FString(TEXT("-")) : Span(L.Seconds) + (L.bWithin ? TEXT(" 이내") : TEXT(""));
 }
 
-// 결과 표의 한 줄. 지표, 미대응, 예측값, 실제값, 예측 오차, 미대응 대비
+// 결과 표의 한 줄. 지표, 미대응(예측값), 예측값, 실제값, 예측 오차(실제값 − 예측값), 미대응 대비(예측값 − 미대응)
 struct FRow
 {
 	FString Cells[6];
@@ -135,6 +139,40 @@ struct FRow
 bool Measured(const FDashRun& Run)
 {
 	return Run.bFinished && !Run.bPartial;
+}
+
+// 미선적 차량의 실제값. 배가 여럿이면 배마다 나눈 수도 ("877대 (S1 277 · S2 600)")
+FString LeftText(const FDashRun& Run)
+{
+	FString Ships;
+	for (const TPair<FString, int32>& L : Run.LeftByShip)
+	{
+		Ships += FString::Printf(TEXT("%s%s %s"), Ships.IsEmpty() ? TEXT("") : TEXT(" · "), *L.Key, *Num(L.Value));
+	}
+	return Num(Run.Actual.NotLoaded) + TEXT("대") + (Run.LeftByShip.Num() > 1 && Run.Actual.NotLoaded > 0 ? TEXT(" (") + Ships + TEXT(")") : FString());
+}
+
+// 미대응과 적용한 대응안의 예측값을 견준 것. 비교 카드, 최적화 효과와 같은 GainOf 다.
+// 미대응은 시뮬레이션으로 돌리지 않아 실제값이 없다. 예측값과 실제값을 견주면 예측 오차가 효과에 섞이므로 실제값은 쓰지 않는다
+bool HasGain(const FDashRun& Run)
+{
+	return Run.Level >= 0 && Run.Level < DashLevels && Run.Order.Jobs[0].bSummary && Run.Order.Jobs[Run.Level].bSummary;
+}
+
+FDashGain RunGain(const FDashRun& Run)
+{
+	return HasGain(Run) ? GainOf(Run.Order.Jobs[0].Summary, Run.Order.Jobs[Run.Level].Summary) : FDashGain();
+}
+
+bool IsCount(const FDashGain& G)
+{
+	return G.By == FDashGain::EBy::Cars || G.By == FDashGain::EBy::Ships;
+}
+
+// 지연인데 몇 시간인지 모르는 배. 미선적 차량이 남으면 예상 출항이 계획 그대로다
+bool LateUnknown(const FDashShipEta* E)
+{
+	return E && !E->bOnTime && E->ExpectedS <= E->PlannedS;
 }
 
 TArray<FRow> Rows(const FDashRun& Run)
@@ -157,13 +195,25 @@ TArray<FRow> Rows(const FDashRun& Run)
 		return R;
 	};
 	{
-		const double Cut = N.LoadTimeS - A.LoadTimeS;
+		// 응답에 not_loaded 가 없거나, 다 싣기 전에 멈추고 쟀으면 "-"
+		const bool bAct = A.NotLoaded >= 0 && !Run.bPartial;
+		const auto Cars = [](int32 V) { return V < 0 ? FString(TEXT("-")) : Num(V) + TEXT("대"); };
+		FRow& R = Add(TEXT("미선적 차량"), Cars(N.NotLoaded), Cars(P.NotLoaded), bAct ? LeftText(Run) : FString(TEXT("-")),
+			bAct && P.NotLoaded >= 0 ? SignedCount(A.NotLoaded - P.NotLoaded, TEXT("대")) : FString(TEXT("-")),
+			P.NotLoaded >= 0 && N.NotLoaded >= 0 ? SignedCount(P.NotLoaded - N.NotLoaded, TEXT("대")) : FString(TEXT("-")));
+		R.Tone[1] = N.NotLoaded > 0 ? 2 : 0;
+		R.Tone[2] = P.NotLoaded > 0 ? 2 : 0;
+		R.Tone[3] = bAct && A.NotLoaded > 0 ? 2 : 0;
+		const FDashGain G = RunGain(Run);
+		R.Tone[5] = G.By != FDashGain::EBy::Cars ? 0 : G.IsWorse() ? 2 : 1;
+	}
+	{
 		const bool bDone = Measured(Run);
 		const bool bSame = bDone && (O.bFake || P.Ships.Num() <= 1);   // 예측값이 여러 배면 잰 배와 견줄 수 없다
 		const FString None = TEXT("-");
 		Add(TEXT("선적 완료 시각"), Clock(O.BaseS + N.LoadTimeS, false), Clock(O.BaseS + P.LoadTimeS, false), bDone ? Clock(Run.LoadStart + A.LoadTimeS, false) : None,
 			bSame ? Signed(A.LoadTimeS - P.LoadTimeS) : None,
-			!bSame ? None : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
+			TimeGainText(RunGain(Run)));
 	}
 	const FDashSummary& Names = P.Ships.IsEmpty() ? N : P;
 	const FString First = MeasuredShip(Run);
@@ -173,10 +223,12 @@ TArray<FRow> Rows(const FDashRun& Run)
 		const FShipLoad LN = ShipLoad(O, 0, First), LP = ShipLoad(O, bLevel ? Run.Level : 0, First);
 		const bool bDone = Measured(Run);
 		const auto Exact = [bDone](const FShipLoad& L) { return bDone && L.Seconds >= 0.0 && !L.bWithin; };
-		const double Cut = LN.Seconds - A.LoadTimeS;
+		// 끝난 시각이 없는 정시 배는 언제까지인지만 알아서, 대응안이 그러면 "이상" 이고 미대응이 그러면 모른다
+		const double Cut = LN.Seconds - LP.Seconds;
+		const bool bCut = LN.Seconds >= 0.0 && LP.Seconds >= 0.0 && !LN.bWithin && (!LP.bWithin || Cut >= 30.0);
 		Add(First + TEXT(" 선적 시간"), ShipLoadText(LN), ShipLoadText(LP), bDone ? Span(A.LoadTimeS) : FString(TEXT("-")),
 			Exact(LP) ? Signed(A.LoadTimeS - LP.Seconds) : FString(TEXT("-")),
-			!Exact(LN) ? FString(TEXT("-")) : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
+			!bCut ? FString(TEXT("-")) : FMath::Abs(Cut) < 30.0 ? FString(TEXT("동일")) : Span(Cut) + (LP.bWithin ? TEXT(" 이상 단축") : Cut > 0.0 ? TEXT(" 단축") : TEXT(" 늘어남")));
 	}
 	for (const FDashShipEta& Plan : Names.Ships)
 	{
@@ -184,16 +236,19 @@ TArray<FRow> Rows(const FDashRun& Run)
 		const FDashShipEta* EP = EtaOf(P, Plan.Ship);
 		const FDashShipEta* EA = EtaOf(A, Plan.Ship);
 		FRow& R = Add(FString::Printf(TEXT("%s 출항 (계획 %s)"), *Plan.Ship, *DayClock(Plan.PlannedS, O.BaseS)), EtaText(EN), EtaText(EP), EtaText(EA),
-			EA && EP ? Signed(EA->ExpectedS - EP->ExpectedS) : FString(TEXT("-")),
-			EA && EN ? (FMath::Abs(EN->ExpectedS - EA->ExpectedS) < 30.0 ? FString(TEXT("동일")) : Span(EN->ExpectedS - EA->ExpectedS) + (EN->ExpectedS > EA->ExpectedS ? TEXT(" 단축") : TEXT(" 늦어짐"))) : FString(TEXT("-")));
+			EA && EP && !LateUnknown(EP) ? Signed(EA->ExpectedS - EP->ExpectedS) : FString(TEXT("-")),
+			!EP || !EN ? FString(TEXT("-")) : EP->bOnTime != EN->bOnTime ? FString(EP->bOnTime ? TEXT("지연 → 정시") : TEXT("정시 → 지연")) : LateUnknown(EN) || LateUnknown(EP) ? FString(TEXT("-"))
+				: FMath::Abs(EN->ExpectedS - EP->ExpectedS) < 30.0 ? FString(TEXT("동일")) : Span(EN->ExpectedS - EP->ExpectedS) + (EN->ExpectedS > EP->ExpectedS ? TEXT(" 단축") : TEXT(" 늦어짐")));
 		R.Tone[1] = EN ? (EN->bOnTime ? 1 : 2) : 0;
 		R.Tone[2] = EP ? (EP->bOnTime ? 1 : 2) : 0;
 		R.Tone[3] = EA ? (EA->bOnTime ? 1 : 2) : 0;
+		R.Tone[5] = Run.Level > 0 && EP && EN && EP->bOnTime != EN->bOnTime ? (EP->bOnTime ? 1 : 2) : 0;
 	}
-	Add(TEXT("재배치 차량"), Num(N.Moved) + TEXT("대"), Num(P.Moved) + TEXT("대"), Num(A.Moved) + TEXT("대"), SignedCount(A.Moved - P.Moved, TEXT("대")), SignedCount(A.Moved - N.Moved, TEXT("대")));
-	Add(TEXT("AMR 작업 시간"), Span(N.AmrWorkS), Span(P.AmrWorkS), Span(A.AmrWorkS), Signed(A.AmrWorkS - P.AmrWorkS), Signed(A.AmrWorkS - N.AmrWorkS));
-	Add(TEXT("재이동 횟수"), Num(N.Relocations) + TEXT("회"), Num(P.Relocations) + TEXT("회"), Num(A.Relocations) + TEXT("회"), SignedCount(A.Relocations - P.Relocations, TEXT("회")), SignedCount(A.Relocations - N.Relocations, TEXT("회")));
-	Add(TEXT("선적 순서 위반"), Num(N.OutOfOrder) + TEXT("대"), Num(P.OutOfOrder) + TEXT("대"), Num(A.OutOfOrder) + TEXT("대"), SignedCount(A.OutOfOrder - P.OutOfOrder, TEXT("대")), SignedCount(A.OutOfOrder - N.OutOfOrder, TEXT("대")));
+	Add(TEXT("재배치 차량"), Num(N.Moved) + TEXT("대"), Num(P.Moved) + TEXT("대"), Num(A.Moved) + TEXT("대"), SignedCount(A.Moved - P.Moved, TEXT("대")), SignedCount(P.Moved - N.Moved, TEXT("대")));
+	Add(TEXT("건너뛴 작업"), Num(N.Blocked) + TEXT("건"), Num(P.Blocked) + TEXT("건"), Num(A.Blocked) + TEXT("건"), SignedCount(A.Blocked - P.Blocked, TEXT("건")), SignedCount(P.Blocked - N.Blocked, TEXT("건")));
+	Add(TEXT("AMR 작업 시간"), Span(N.AmrWorkS), Span(P.AmrWorkS), Span(A.AmrWorkS), Signed(A.AmrWorkS - P.AmrWorkS), Signed(P.AmrWorkS - N.AmrWorkS));
+	Add(TEXT("재이동 횟수"), Num(N.Relocations) + TEXT("회"), Num(P.Relocations) + TEXT("회"), Num(A.Relocations) + TEXT("회"), SignedCount(A.Relocations - P.Relocations, TEXT("회")), SignedCount(P.Relocations - N.Relocations, TEXT("회")));
+	Add(TEXT("선적 순서 위반"), Num(N.OutOfOrder) + TEXT("대"), Num(P.OutOfOrder) + TEXT("대"), Num(A.OutOfOrder) + TEXT("대"), SignedCount(A.OutOfOrder - P.OutOfOrder, TEXT("대")), SignedCount(P.OutOfOrder - N.OutOfOrder, TEXT("대")));
 	// 서버가 null 로 준 값(-1)은 "-", 그 값이 들어간 차이도 "-"
 	const auto Km = [](double M) { return M < 0.0 ? FString(TEXT("-")) : KmText(M); };
 	const auto SignedKm = [](double X, double Y)
@@ -201,12 +256,19 @@ TArray<FRow> Rows(const FDashRun& Run)
 		const double M = X - Y;
 		return X < 0.0 || Y < 0.0 ? FString(TEXT("-")) : FMath::Abs(M) < 50.0 ? FString(TEXT("동일")) : (M > 0.0 ? TEXT("+") : TEXT("−")) + KmText(FMath::Abs(M));
 	};
-	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM, P.AmrDistanceM), SignedKm(A.AmrDistanceM, N.AmrDistanceM));
-	if (Run.Level == 0)
+	Add(TEXT("AMR 이동 거리"), Km(N.AmrDistanceM), Km(P.AmrDistanceM), Km(A.AmrDistanceM), SignedKm(A.AmrDistanceM, P.AmrDistanceM), SignedKm(P.AmrDistanceM, N.AmrDistanceM));
+	// 응답에 그 단계의 예측값이 없으면 그 칸과 그것으로 셈한 칸은 "-"
+	const bool bNone = O.Jobs[0].bSummary, bPred = bLevel && O.Jobs[Run.Level].bSummary;
+	for (FRow& R : Out)
 	{
-		for (FRow& R : Out)
+		const bool bShow[6] = {true, bNone, bPred, true, bPred, bNone && bPred && Run.Level > 0};    // 미대응을 적용했으면 견줄 대응안이 없다
+		for (int32 C = 1; C < 6; ++C)
 		{
-			R.Cells[5] = TEXT("-");                         // 미대응을 적용했으니 견줄 것이 없다. 차이는 예측 오차에 있다
+			if (!bShow[C])
+			{
+				R.Cells[C] = TEXT("-");
+				R.Tone[C] = 0;
+			}
 		}
 	}
 	return Out;
@@ -256,14 +318,22 @@ void DashResult::Begin(ATwinFactory& Factory, const FDashOrder& Order, int32 Lev
 	}
 	default:
 	{
-		int32 Source = INDEX_NONE;
-		for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+		TArray<FString> Missed;
+		for (const FString& Id : E.Factories)
 		{
-			Source = ResultUtf8(Flow.Source(I).Id) == E.Factory ? I : Source;
+			int32 Source = INDEX_NONE;
+			for (int32 I = 0; Flow.IsReady() && I < Flow.NumSources(); ++I)
+			{
+				Source = ResultUtf8(Flow.Source(I).Id) == Id ? I : Source;
+			}
+			if (!Factory.DelaySource(Source, E.Count, E.DelayS, Begins))
+			{
+				Missed.Add(Id);
+			}
 		}
-		if (!Factory.DelaySource(Source, E.Count, E.DelayS, Begins))
+		if (!Missed.IsEmpty())
 		{
-			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *E.Factory);
+			Run.Note = FString::Printf(TEXT("%s 공장의 출고 지연은 적용하지 못했습니다 (EV 공장은 라인과 묶여 있어 늦출 수 없습니다)."), *FDashEventInput::Names(Missed));
 		}
 		break;
 	}
@@ -407,12 +477,36 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 	if (Run.ClosedSkipped > 0)
 	{
 		const FString Line = Run.Order.Event.Kind == EDashEvent::ZoneClosed
-			? FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped)
-			: FString::Printf(TEXT("앞선 사용 불가 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (막힘에 넣음)."), Run.ClosedSkipped);
+			? FString::Printf(TEXT("사용 불가가 시작된 %s 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (건너뛴 작업에 넣음)."), *TimeOfDay(Run.EventStart), Run.ClosedSkipped)
+			: FString::Printf(TEXT("앞선 사용 불가 전에 옮기지 못한 재배치 %d대는 건너뛰었습니다 (건너뛴 작업에 넣음)."), Run.ClosedSkipped);
 		Run.Note = Run.Note.IsEmpty() ? Line : Run.Note + TEXT("\n") + Line;
 		UE_LOG(LogTitanic, Display, TEXT("%s"), *Line);
 	}
 	S.Moved = NumMoved(Factory, Run);
+	// 미선적 차량. 잰 배는 측정이 끝날 때까지 실리지 않은 차, 뒤의 배는 아직 싣는 중이라 끝까지 막힌 칸에 갇힌 차만 센다 (응답의 not_loaded 와 같은 뜻)
+	S.NotLoaded = 0;
+	Run.LeftByShip.Reset();
+	for (int32 I = FMath::Max(0, Run.Ship); Run.Ship >= 0 && I < static_cast<int32>(Sailing.Ships().size()); ++I)
+	{
+		const std::string& Name = Sailing.Ships()[static_cast<size_t>(I)].Ship;
+		int32 Left = 0;
+		if (I == Run.Ship)
+		{
+			int32 Queued = 0, Loaded = 0;
+			double Last = 0.0;
+			Factory.ShipProgress(I, Queued, Loaded, Last);
+			Left = Queued - Loaded;
+		}
+		else
+		{
+			for (const Twin::FVehicleRecord& R : Factory.GetVehicleLog().Vehicles())
+			{
+				Left += R.PlanShip == Name && R.State == Twin::EVehicleState::Parked && Flow.IsClosed(R.Slot) && Factory.ClosedUntil(R.Slot) < 0.0 ? 1 : 0;
+			}
+		}
+		S.NotLoaded += Left;
+		Run.LeftByShip.Emplace(ResultUtf8(Name), Left);
+	}
 	S.ExitWaitAvgS = FMath::RoundToDouble(Totals.ExitWaitAvgS);
 	S.ExitWaitMaxS = FMath::RoundToDouble(Totals.ExitWaitMaxS);
 	S.AmrWorkS = FMath::RoundToDouble(Totals.RelocWorkS);
@@ -439,6 +533,7 @@ void DashResult::Measure(const ATwinFactory& Factory, FDashRun& Run)
 		}
 	}
 	UE_LOG(LogTitanic, Display, TEXT("실제값: %s"), *ActualJson(Run));
+	UE_LOG(LogTitanic, Display, TEXT("미선적 차량: %s"), *LeftText(Run));
 }
 
 FString DashResult::ActualJson(const FDashRun& Run)
@@ -490,7 +585,7 @@ void DashResult::Send(const TSharedRef<FDashRun>& Run)
 		Run->SaveText = TEXT("끝까지 돌리지 않아 서버에 보내지 않음");
 		return;
 	}
-	FString Base = GetDefault<UTwinDashboardSettings>()->ServerUrl;
+	FString Base = UTwinDashboardSettings::Server();
 	while (Base.EndsWith(TEXT("/")))
 	{
 		Base.LeftChopInline(1);
@@ -528,7 +623,7 @@ void DashResult::Send(const TSharedRef<FDashRun>& Run)
 
 bool DashResult::ExportCsv(const FDashRun& Run, FString& Path)
 {
-	FString Csv = TEXT("지표,미대응,예측값,실제값,예측 오차,미대응 대비\n");
+	FString Csv = TEXT("지표,미대응,예측값,실제값,예측 오차,미대응 대비 예측값\n");
 	for (const FRow& R : Rows(Run))
 	{
 		for (int32 I = 0; I < 6; ++I)
@@ -583,11 +678,11 @@ const FDashSummary* LevelSummary(const FDashRun& Run, int32 Level)
 	return Level >= 0 && Level < DashLevels && Run.Order.Jobs[Level].bSummary ? &Run.Order.Jobs[Level].Summary : nullptr;
 }
 
-// 배의 예정: 실제값이 있으면 실제값, 없으면 예측값의 첫 배
-const FDashShipEta* FirstShip(const FDashRun& Run)
+// 적용한 대응안의 예측에서 잰 배
+const FDashShipEta* PredictedShip(const FDashRun& Run)
 {
 	const FDashSummary* P = LevelSummary(Run, Run.Level);
-	return !Run.Actual.Ships.IsEmpty() ? &Run.Actual.Ships[0] : P && !P->Ships.IsEmpty() ? &P->Ships[0] : nullptr;
+	return P ? EtaOf(*P, MeasuredShip(Run)) : nullptr;
 }
 
 FString OnTimeText(const FDashShipEta* E)
@@ -611,9 +706,9 @@ TSharedRef<SWidget> Figure(const FOwner& Owner, TFunction<FString(const FDashRun
 
 TSharedRef<SWidget> Table(const FOwner& Owner)
 {
-	static const float Widths[6] = {330.0f, 220.0f, 220.0f, 250.0f, 160.0f, 0.0f};
-	static const TCHAR* Heads[6] = {TEXT("지표"), TEXT("미대응"), TEXT("예측값"), TEXT("실제값"), TEXT("예측 오차"), TEXT("미대응 대비")};
-	constexpr int32 MaxRows = 10;
+	static const float Widths[6] = {270.0f, 220.0f, 220.0f, 250.0f, 160.0f, 0.0f};
+	static const TCHAR* Heads[6] = {TEXT("지표"), TEXT("미대응"), TEXT("예측값"), TEXT("실제값"), TEXT("예측 오차"), TEXT("미대응 대비 예측값")};
+	constexpr int32 MaxRows = 12;
 	TSharedRef<SVerticalBox> List = SNew(SVerticalBox);
 	const auto Line = [&Owner](int32 Row, bool bHead) -> TSharedRef<SWidget>
 	{
@@ -707,13 +802,13 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 		switch (E.Kind)
 		{
 		case EDashEvent::ZoneClosed:
-			Target = (E.Amount >= 1.0f ? E.Zone : FString::Printf(TEXT("%s %d%%"), *E.Zone, FMath::RoundToInt32(E.Amount * 100.0f))) + TEXT(" 사용 불가") + (E.DurationS < 0.0 ? FString() : TEXT(" ") + Span(E.DurationS));
+			Target = FDashEventInput::Names(E.Zones) + (E.Amount >= 1.0f ? FString() : FString::Printf(TEXT(" %d%%"), FMath::RoundToInt32(E.Amount * 100.0f))) + TEXT(" 사용 불가") + (E.DurationS < 0.0 ? FString() : TEXT(" ") + Span(E.DurationS));
 			break;
 		case EDashEvent::AmrFault:
 			Target = E.Amrs.IsEmpty() ? FString(TEXT("AMR 고장")) : FString::Printf(TEXT("%s%s 고장"), *E.Amrs[0], E.Amrs.Num() > 1 ? *FString::Printf(TEXT(" 외 %d대"), E.Amrs.Num() - 1) : TEXT(""));
 			break;
 		default:
-			Target = FString::Printf(TEXT("%s %d대 %s 지연"), *E.Factory, E.Count, *Span(E.DelayS));
+			Target = FString::Printf(TEXT("%s %s%d대 %s 지연"), *FDashEventInput::Names(E.Factories), E.Factories.Num() > 1 ? TEXT("각 ") : TEXT(""), E.Count, *Span(E.DelayS));
 			break;
 		}
 		const FString Partial = Run.bPartial ? TEXT("중간 측정 · ") : Run.bFinished ? TEXT("") : TEXT("선적 미완료 · ");
@@ -722,18 +817,15 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 	const auto Cut = [Owner]() -> TOptional<double>
 	{
 		const FDash D = Owner.Pin();
-		const FDashSummary* N = D.IsValid() ? LevelSummary(D->GetViewed(), 0) : nullptr;
-		if (!N || !Measured(D->GetViewed()))
-		{
-			return TOptional<double>();
-		}
-		const FDashRun& Run = D->GetViewed();
-		const FShipLoad None = ShipLoad(Run.Order, 0, MeasuredShip(Run));
-		return Run.Level == 0 ? TOptional<double>(0.0) : None.Seconds < 0.0 || None.bWithin ? TOptional<double>() : TOptional<double>(None.Seconds - Run.Actual.LoadTimeS);
+		return D.IsValid() && D->GetViewed().bActive && HasGain(D->GetViewed()) ? TOptional<double>(RunGain(D->GetViewed()).Cut) : TOptional<double>();
 	};
-	const auto Count = [Owner](TFunction<int64(const FDashRun&)> Fn, const TCHAR* Unit)
+	// 미선적 차량 수나 지연 배 수가 미대응과 다르면 단축 시간 대신 그것을 크게
+	const auto Gain = [Owner]() { const FDash D = Owner.Pin(); return D.IsValid() && D->GetViewed().bActive ? RunGain(D->GetViewed()) : FDashGain(); };
+	const auto OnCount = [Gain](bool bCount) { return TAttribute<EVisibility>::CreateLambda([Gain, bCount]() { return IsCount(Gain()) == bCount ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; }); };
+	const auto Count = [Owner](TFunction<int64(const FDashSummary&)> Fn, const TCHAR* Unit)
 	{
-		return BigNumber(RunText(Owner, [Fn](const FDashRun& Run) { return Num(Fn(Run)); }), FText::FromString(Unit), 34.0f, 19.0f, FSlateColor(FLinearColor::White));
+		return BigNumber(RunText(Owner, [Fn](const FDashRun& Run) { const FDashSummary* P = LevelSummary(Run, Run.Level); return P ? Num(Fn(*P)) : FString(TEXT("-")); }),
+			RunText(Owner, [Unit](const FDashRun& Run) { return FString(LevelSummary(Run, Run.Level) ? Unit : TEXT("")); }), 34.0f, 19.0f, FSlateColor(FLinearColor::White));
 	};
 	const auto Tall = [](const TSharedRef<SWidget>& Button) { return SNew(SBox).HeightOverride(38.0f)[Button]; };
 	return SNew(SBox)
@@ -762,61 +854,67 @@ TSharedRef<SWidget> DashResult::Build(const TWeakPtr<STwinDashboard>& Owner)
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 56.0f, 0.0f)
 						[
 							SNew(SVerticalBox)
-							+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, [](const FDashRun& Run) { const FString Ship = MeasuredShip(Run); return (Ship.IsEmpty() ? Ship : Ship + TEXT(" ")) + TEXT("단축 시간 · 미대응 대비"); }), 13.0f, FSlateColor(Sub()))]
+							+ SVerticalBox::Slot().AutoHeight()[Text(RunText(Owner, [](const FDashRun& Run)
+							{
+								const FDashGain G = RunGain(Run);
+								return FString(G.By == FDashGain::EBy::Cars ? TEXT("미선적 차량") : G.By == FDashGain::EBy::Ships ? TEXT("지연 선박") : TEXT("선적 시간")) + TEXT(" · 미대응 대비 예측값");
+							}), 13.0f, FSlateColor(Sub()))]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
-								BigTime(Cut, 72.0f, 30.0f, TAttribute<FSlateColor>::CreateLambda([Cut]() { return FSlateColor(Cut().Get(0.0) < -30.0 ? Late() : Accent()); }),
-									[Cut]() { return FString(Cut().Get(0.0) < -30.0 ? TEXT(" 늘어남") : TEXT("")); })
+								SNew(SBox).Visibility(OnCount(false))
+								[
+									BigTime(Cut, 72.0f, 30.0f, TAttribute<FSlateColor>::CreateLambda([Gain]() { return FSlateColor(Gain().IsWorse() ? Late() : Accent()); }),
+										[Gain]() { const FDashGain G = Gain(); return FString(G.By != FDashGain::EBy::Time ? TEXT("") : G.IsWorse() ? TEXT(" 늘어남") : TEXT(" 단축")); })
+								]
 							]
 							+ SVerticalBox::Slot().AutoHeight()
 							[
+								SNew(SBox).Visibility(OnCount(true))
+								[
+									BigChange([Gain](bool bNone) { const FDashGain G = Gain(); return Num(bNone ? G.None : G.Plan); },
+										RunText(Owner, [](const FDashRun& Run) { return FString(RunGain(Run).By == FDashGain::EBy::Cars ? TEXT("대") : TEXT("척")); }), 52.0f, 24.0f,
+										TAttribute<FSlateColor>::CreateLambda([Gain]() { return FSlateColor(Gain().IsWorse() ? Late() : Accent()); }))
+								]
+							]
+							+ SVerticalBox::Slot().AutoHeight()
+							[
+								// 차 수나 배 수가 크게 보일 때 선적 시간은 아래에 작게
 								Text(RunText(Owner, [](const FDashRun& Run)
 								{
-									const FDashSummary* N = LevelSummary(Run, 0);
-									const FDashSummary* P = LevelSummary(Run, Run.Level);
-									if (!N || !P)
-									{
-										return FString();
-									}
-									const FShipLoad A = ShipLoad(Run.Order, 0, MeasuredShip(Run)), B = ShipLoad(Run.Order, Run.Level, MeasuredShip(Run));
-									const double S = A.Seconds - B.Seconds;
-									// 정시인 배는 언제까지인지만 알아서 "이상" 이다
-									return A.Seconds < 0.0 || B.Seconds < 0.0 || A.bWithin ? FString(TEXT("예측값 -"))
-										: TEXT("예측값 ") + Span(S) + (B.bWithin ? TEXT(" 이상") : S < -30.0 ? TEXT(" 늘어남") : TEXT(""));
+									const FDashGain G = RunGain(Run);
+									return IsCount(G) ? TEXT("선적 시간 ") + TimeGainText(G) : FString();
 								}), 13.0f, FSlateColor(Sub()))
 							]
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 						[
-							Figure(Owner, [](const FDashRun& Run) { const FDashShipEta* E = FirstShip(Run); return (E ? E->Ship + TEXT(" ") : FString()) + TEXT("출항"); },
-								Text(RunText(Owner, [](const FDashRun& Run) { return Run.Actual.Ships.IsEmpty() ? FString(TEXT("-")) : OnTimeText(&Run.Actual.Ships[0]); }), 34.0f,
+							Figure(Owner, [](const FDashRun& Run) { const FString Ship = MeasuredShip(Run); return (Ship.IsEmpty() ? Ship : Ship + TEXT(" ")) + TEXT("출항 · 예측값"); },
+								Text(RunText(Owner, [](const FDashRun& Run) { return OnTimeText(PredictedShip(Run)); }), 34.0f,
 									TAttribute<FSlateColor>::CreateLambda([Owner]()
 									{
 										const FDash D = Owner.Pin();
-										const bool bNone = !D.IsValid() || D->GetViewed().Actual.Ships.IsEmpty();
-										return FSlateColor(bNone ? FLinearColor::White : D->GetViewed().Actual.Ships[0].bOnTime ? OnTime() : Late());
+										const FDashShipEta* E = D.IsValid() ? PredictedShip(D->GetViewed()) : nullptr;
+										return FSlateColor(!E ? FLinearColor::White : E->bOnTime ? OnTime() : Late());
 									}), true),
 								[](const FDashRun& Run)
 								{
 									const FDashSummary* N = LevelSummary(Run, 0);
-									const FDashShipEta* First = FirstShip(Run);
-									const FDashShipEta* E = N && First ? EtaOf(*N, First->Ship) : nullptr;
+									const FDashShipEta* E = N ? EtaOf(*N, MeasuredShip(Run)) : nullptr;
 									return E ? TEXT("미대응 ") + OnTimeText(E) : FString();
 								})
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 						[
-							Figure(Owner, [](const FDashRun&) { return FString(TEXT("재배치 차량")); }, Count([](const FDashRun& Run) { return static_cast<int64>(Run.Actual.Moved); }, TEXT("대")),
+							Figure(Owner, [](const FDashRun&) { return FString(TEXT("재배치 차량 · 예측값")); }, Count([](const FDashSummary& S) { return S.Moved; }, TEXT("대")),
 								[](const FDashRun& Run)
 								{
-									const int32 Parked = Run.Parked0;
-									const FString Skipped = Run.Actual.Blocked > 0 ? FString::Printf(TEXT(" · 건너뜀 %s건"), *Num(Run.Actual.Blocked)) : FString();
-									return (Parked > 0 ? FString::Printf(TEXT("%s대 중 %.1f%%"), *Num(Parked), 100.0 * Run.Actual.Moved / Parked) : FString()) + Skipped;
+									const FDashSummary* P = LevelSummary(Run, Run.Level);
+									return P && Run.Parked0 > 0 ? FString::Printf(TEXT("%s대 중 %.1f%%"), *Num(Run.Parked0), 100.0 * P->Moved / Run.Parked0) : FString();
 								})
 						]
 						+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 						[
-							Figure(Owner, [](const FDashRun&) { return FString(TEXT("재이동 횟수")); }, Count([](const FDashRun& Run) { return static_cast<int64>(Run.Actual.Relocations); }, TEXT("회")),
+							Figure(Owner, [](const FDashRun&) { return FString(TEXT("재이동 횟수 · 예측값")); }, Count([](const FDashSummary& S) { return S.Relocations; }, TEXT("회")),
 								[](const FDashRun& Run) { const FDashSummary* N = LevelSummary(Run, 0); return N ? FString::Printf(TEXT("미대응 %s회"), *Num(N->Relocations)) : FString(); })
 						]
 					]

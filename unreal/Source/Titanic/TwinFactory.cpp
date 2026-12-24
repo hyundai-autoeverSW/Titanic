@@ -1604,6 +1604,52 @@ int64 ATwinFactory::GetNextPlanSeq() const
 	return Best;
 }
 
+TArray<TPair<int64, double>> ATwinFactory::GetDelayedPlan() const
+{
+	TArray<TPair<int64, double>> Out;
+	if (!bSimMode || Plan.Size() == 0 || !Flow.IsReady())
+	{
+		return Out;
+	}
+	const auto Take = [this, &Out](int32 Source, int64 Nth, double DelayS)
+	{
+		const Twin::FPlanRow* Row = Plan.Row(Flow.Source(Source).Id, Nth);
+		if (Row)
+		{
+			Out.Emplace(Row->Seq, SourceTime(Source, Nth) + DelayS);
+		}
+		return Row != nullptr;
+	};
+	for (int32 S = 1; S < Flow.NumSources() && SourceDelays.IsValidIndex(S) && SourceNext.IsValidIndex(S); ++S)
+	{
+		const FSourceDelay& Delay = SourceDelays[S];
+		if (Delay.Next < Delay.To)
+		{
+			for (int64 Nth = Delay.Next; Nth < Delay.To; ++Nth)
+			{
+				Take(S, Nth, Delay.DelayS);
+			}
+			continue;                                       // 앞선 지연이 남은 공장은 새 지연을 받지 않는다 (DelaySource)
+		}
+		// 시작 시각을 기다리는 지연은 가장 이른 것 하나만. 그 시각부터 나올 앞 Count 대
+		const FOps* Op = Ops.FindByPredicate([S](const FOps& O) { return O.Kind == 4 && O.Ship == S; });
+		if (Op)
+		{
+			int64 Nth = FMath::Max(SourceNext[S], Delay.To);
+			while (Plan.Row(Flow.Source(S).Id, Nth) && SourceTime(S, Nth) < Op->T)
+			{
+				++Nth;
+			}
+			for (int32 K = 0; K < Op->Count && Take(S, Nth, Op->DelayS); ++K)
+			{
+				++Nth;
+			}
+		}
+	}
+	Out.Sort([](const TPair<int64, double>& A, const TPair<int64, double>& B) { return A.Key < B.Key; });
+	return Out;
+}
+
 void ATwinFactory::PreloadYard()
 {
 	Preloaded = 0;
@@ -1877,8 +1923,10 @@ bool ATwinFactory::NextSourceCar(int32 Source, int64& OutNth, double& OutT) cons
 	{
 		OutNth = Delay->To;                                 // 늦게 나올 차는 건너뛰고 다음 차가 제때 나온다
 	}
-	OutT = SourceTime(Source, OutNth);
-	if (Delay && Delay->Next < Delay->To)
+	// 계획서에 없는 차는 나오지 않는다. 그 차의 어림 시각이 늦은 차보다 앞서면 늦은 차가 끝내 나오지 못한다
+	const auto Planned = [this, Source](int64 Nth) { return !bSimMode || Plan.Row(Flow.Source(Source).Id, Nth) != nullptr; };
+	OutT = Planned(OutNth) ? SourceTime(Source, OutNth) : TNumericLimits<double>::Max();
+	if (Delay && Delay->Next < Delay->To && Planned(Delay->Next))
 	{
 		const double Late = SourceTime(Source, Delay->Next) + Delay->DelayS;
 		if (Late <= OutT)
@@ -1995,9 +2043,10 @@ bool ATwinFactory::DelaySource(int32 Source, int32 Count, double DelayS, double 
 		return false;                                       // 앞선 지연이 아직 다 나오지 않았다
 	}
 	Delay.From = Delay.Next = SourceNext[Source];
-	Delay.To = Delay.From + Count;
+	// 계획서에 남은 차까지만. 넘게 잡으면 지연이 끝나지 않아 그 공장을 다시 늦출 수 없다
+	Delay.To = Delay.From + (bSimMode ? FMath::Clamp<int64>(static_cast<int64>(Plan.Size(Flow.Source(Source).Id)) - Delay.From, 0, Count) : Count);
 	Delay.DelayS = DelayS;
-	UE_LOG(LogTitanic, Display, TEXT("출고 지연: %s 의 다음 %d대가 %.0f 초 늦게 나옵니다."), UTF8_TO_TCHAR(Flow.Source(Source).Id.c_str()), Count, DelayS);
+	UE_LOG(LogTitanic, Display, TEXT("출고 지연: %s 의 다음 %d대가 %.0f 초 늦게 나옵니다."), UTF8_TO_TCHAR(Flow.Source(Source).Id.c_str()), static_cast<int32>(Delay.To - Delay.From), DelayS);
 	return true;
 }
 
