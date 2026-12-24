@@ -39,8 +39,8 @@ classDiagram
     class simple_model {
         <<model/simple_model.py 간이 모형>>
         +evaluate(req, plan, moves, assignments) summary, detail
-        +revised_plan(plan, events, next_seq) list
-        +planned_off(plan, events, next_seq) list
+        +revised_plan(plan, events, next_seq, delayed) list
+        +planned_off(plan, events, next_seq, delayed) list
         +relocations_in(yard, occ, rank_of) int
         +PARAMS dict
         +RANK dict
@@ -307,7 +307,8 @@ classDiagram
         closed: set  폐쇄 칸
         occ: dict  칸 → 차
         reserved: set
-        no_reuse: set  받을 칸으로 다시 쓰지 않을 칸
+        pending: set  아직 비울 차가 남은 칸
+        no_reuse: set  기준 시각에 찬 칸 + 받을 칸으로 쓴 칸
         moves: list
         +parked(slot) bool
         +fillable(slot) bool
@@ -323,4 +324,5 @@ classDiagram
 
 - `Yard`는 `data/yard_slots.csv`, `data/yard_access.csv`를 읽어 칸 구조를 만든다. 서버가 뜰 때 한 번 읽고 모든 요청이 같이 쓴다.
 - `_Plan`은 요청 하나를 처리하는 동안만 있다. 기준 시각의 칸 상태를 복사해 두고, 재배치를 하나 정할 때마다 `occ`와 `moves`를 고친다. 요청 본문과 `Yard`는 고치지 않는다.
-- `no_reuse`는 PR #54에서 들어왔다. 이미 받을 칸으로 쓴 칸에 다른 차를 넣지 않게 해서, Unreal 코어가 재배치 줄을 건너뛰지 않게 한다.
+- `no_reuse`는 PR #54에서 들어왔다. 기준 시각에 찬 칸과, 이번 목록에서 한 번 받을 칸으로 쓴 칸이다. 이 칸에는 다른 차를 넣지 않아서 Unreal 코어가 재배치 줄을 건너뛰지 않는다.
+- `pending`은 아직 비울 차가 남은 칸이다. 이 칸이 든 줄에는 받을 칸을 고르지 않는다(`fillable`, `destination`).
