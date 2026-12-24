@@ -35,6 +35,20 @@ def _load(r: LevelResult) -> int:
     return s.load_time_all_s if s.load_time_all_s is not None else s.load_time_s
 
 
+def _shown(results: list[LevelResult]):
+    """이유 문장에 쓸 선적 시간. 대시보드 카드의 단축 시간과 같은 구간을 고른다 (재원 feat/s1-metrics 의 SpanOf, 2026-12-24).
+    모든 배(load_time_all_s)로 보되, 모든 배의 끝이 단계마다 같고(30초 안) 잰 배(load_time_s)는 다르면 잰 배로 본다.
+    load_time_all_s 가 없는 응답(가짜 계산 서버)은 load_time_s"""
+    base = next((r for r in results if r.level.value == "NONE"), None)
+    if base is None or any(r.summary.load_time_all_s is None for r in results):
+        return lambda r: r.summary.load_time_s
+    differs = lambda f: any(abs(f(base) - f(r)) >= 30 for r in results)
+    first = lambda r: r.summary.load_time_s
+    if not differs(_load) and differs(first):
+        return first
+    return _load
+
+
 NOISE_S = 3600     # Unreal 도 칸 배치에 따라 S1 끝 시각이 ±1시간쯤 흔들린다 (재원 측정, MODEL.md C-08 마무리)
 
 
@@ -47,7 +61,7 @@ def _span(seconds: float) -> str:
     return f"{m / 60:.1f}시간" if m >= 120 else f"{m:.0f}분"
 
 
-def _with_base(best: LevelResult, base: LevelResult | None, lead: str) -> str:
+def _with_base(best: LevelResult, base: LevelResult | None, lead: str, shown=_load) -> str:
     """무대응(base)과 견줘 나아진 것, 치르는 것, 남는 늦음을 쓴다. 나아진 것이 없으면 lead"""
     if base is None or base.level == best.level:
         return lead
@@ -56,9 +70,8 @@ def _with_base(best: LevelResult, base: LevelResult | None, lead: str) -> str:
         fewer.append(f"늦는 배가 {_late(base)}척에서 {_late(best)}척으로")
     if _not_loaded(best) < _not_loaded(base):
         fewer.append(f"못 싣는 차가 {_not_loaded(base)}대에서 {_not_loaded(best)}대로")
-    # 문장의 선적 시간은 잰 배(load_time_s)로 쓴다. 대시보드 카드의 단축 시간과 같은 값이라야 숫자가 맞는다.
-    # 고르는 차례는 그대로 두 배(_load)다 (2026-12-24)
-    d = base.summary.load_time_s - best.summary.load_time_s
+    # 문장의 선적 시간은 대시보드 카드의 단축 시간과 같은 구간(_shown)으로 쓴다. 고르는 차례는 그대로 두 배(_load)다
+    d = shown(base) - shown(best)
     sentences = []
     if fewer:
         sentences.append("무대응보다 " + ", ".join(fewer) + " 줄어듭니다.")
@@ -104,7 +117,8 @@ def recommend(results: list[LevelResult], events: list[Event] | None = None) -> 
                 reason = f"어느 단계도 무대응보다 나아지지 않아 바꾸지 않습니다(늦는 배 {_late(best)}척)."
             else:
                 reason = _with_base(best, base if base in with_ships else None,
-                                    f"모든 배가 제때 떠나는 단계가 없어, 늦는 배가 가장 적은({_late(best)}척) 단계를 권합니다.")
+                                    f"모든 배가 제때 떠나는 단계가 없어, 늦는 배가 가장 적은({_late(best)}척) 단계를 권합니다.",
+                                    _shown(results))
     else:
         best = min(results, key=lambda r: (_load(r), r.summary.moved, _rank(r)))
         reason = f"배마다 정시 여부가 없어, 선적이 가장 빨리 끝나는 단계를 권합니다({_load(best) / 3600:.1f}시간)."

@@ -135,15 +135,24 @@ def test_recommend_reason(client, results, want, has, lacks):
     assert not any(s in body["reason"] for s in lacks), body["reason"]
 
 
-def test_recommend_reason_uses_measured_ship(client):
-    """고르기는 두 배(load_time_all_s)로 하되, 문장의 선적 시간은 잰 배(load_time_s)로 쓴다.
-    대시보드 카드의 단축 시간(무대응 load_time_s - 단계 load_time_s)과 숫자가 맞아야 한다 (2026-12-24)"""
-    results = [_result("NONE", 0, 100000, late=1, load_all=240000), _result("SMALL", 0, 92800, late=1, load_all=239000),
-               _result("MEDIUM", 0, 92800, late=1, load_all=239500)]
+def test_recommend_reason_span_all_ships(client):
+    """이유 문장의 선적 시간은 대시보드 카드와 같은 구간: 모든 배의 끝이 단계마다 다르면 모든 배(load_time_all_s)로 쓴다
+    (재원 feat/s1-metrics 의 SpanOf, 2026-12-24)"""
+    results = [_result("NONE", 0, 100000, late=1, load_all=240000), _result("SMALL", 0, 99000, late=1, load_all=232800),
+               _result("MEDIUM", 0, 99000, late=1, load_all=239500)]
     body = client.post("/recommend", json=dict(events=[], results=results)).json()
-    assert body["level"] == "SMALL"                     # 두 배 기준으로 고른다
-    assert "2.0시간 일찍" in body["reason"], body["reason"]   # 잰 배: 100000 - 92800 = 2시간
-    assert "조금" not in body["reason"], body["reason"]       # 두 배 기준이면 1000초라 "조금"
+    assert body["level"] == "SMALL"
+    assert "2.0시간 일찍" in body["reason"], body["reason"]   # 모든 배: 240000 - 232800 = 2시간
+    assert "조금" not in body["reason"], body["reason"]       # 잰 배로 쓰면 1000초라 "조금"
+
+
+def test_recommend_reason_span_first_ship(client):
+    """모든 배의 끝이 단계마다 같으면(뒤의 배가 끝을 정함) 카드처럼 잰 배(load_time_s)로 쓴다"""
+    results = [_result("NONE", 0, 100000, late=1, load_all=240020), _result("SMALL", 0, 92800, late=1, load_all=240010),
+               _result("MEDIUM", 0, 95000, late=1, load_all=240000)]
+    body = client.post("/recommend", json=dict(events=[], results=results)).json()
+    assert body["level"] == "MEDIUM"                    # 고르기는 그대로 두 배 기준
+    assert "83분 일찍" in body["reason"], body["reason"]       # 잰 배: 100000 - 95000 = 5000초
 
 
 B1_HALF = [dict(type="ZONE_CLOSED", target="B1", amount=0.5, start_s=57600, duration_s=43200)]
