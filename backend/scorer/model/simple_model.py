@@ -288,10 +288,11 @@ def planned_off(plan, events, next_seq=0, p=None, delayed=None):
     return out
 
 
-def revised_plan(plan, events, next_seq=0, p=None):
-    """C-10 바뀐 생산계획. 출고 시각이 바뀐 차만, 원래 값과 새 값을 남긴다 (seq 순서)."""
+def revised_plan(plan, events, next_seq=0, p=None, delayed=None):
+    """C-10 바뀐 생산계획. 출고 시각이 바뀐 차만, 원래 값과 새 값을 남긴다 (seq 순서).
+    delayed(yard.delayed)의 차도 넣는다. evaluate·planner 와 같은 차를 보게 (2026-12-24 우린 #55 리뷰)"""
     changes = []
-    for seq, r, off in planned_off(plan, events, next_seq, p):
+    for seq, r, off in planned_off(plan, events, next_seq, p, delayed):
         old = int(r["plan_off_s"])
         if off != old:
             changes.append(dict(seq=seq, vin=r["vin"], factory=r["factory"], ship=r.get("ship") or None,
