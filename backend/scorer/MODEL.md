@@ -578,4 +578,5 @@ yardsim(develop d09db2a)으로 B1 끝까지 폐쇄를 재 보니 MEDIUM 의 재�
 - `departures`: 잰 배가 대상 차를 모두 싣고 떠났으면 1
 - `ships[]` 는 모든 배를 그대로 주고, 배마다 `not_loaded`(제안)를 더 준다
 - 대응안 고르기(`planner.py` `score_key`)와 추천(`recommend.py`)은 두 배 기준을 유지해 `load_time_all_s` 를 본다(재원). 그래서 대응안과 추천은 바뀌지 않는다: 시연 상태 2개 × 시연 조건 2벌(지금, 지우 제안) × 이벤트 3개 × 네 단계의 `moves`·`assignments`·`robots`·`ships`·추천 이유가 develop 과 같다(계산)
+- 추천 이유 문장의 "선적이 ○ 일찍/늦게 끝납니다"는 `load_time_s`(잰 배)로 쓴다. 대시보드 카드의 단축 시간(무대응 `load_time_s` - 단계 `load_time_s`)과 숫자가 맞게 하려고, 고르는 차례는 그대로 두 배다(2026-12-24). 그래서 이유 문장의 시간만 develop 과 다를 수 있다
 - `measure_next_ship=True`(`expected_next.json`)와 견주면 시연 이벤트 셋, NONE·MEDIUM 에서 `load_time_s`, `relocations`, `departures` 가 같고, `amr_distance_m` 은 S1 이 늦게 끝나는 AMR 고장과 출고 지연에서 서버 쪽이 2~3% 크다(위 줄임의 반대쪽, 계산)

@@ -56,7 +56,9 @@ def _with_base(best: LevelResult, base: LevelResult | None, lead: str) -> str:
         fewer.append(f"늦는 배가 {_late(base)}척에서 {_late(best)}척으로")
     if _not_loaded(best) < _not_loaded(base):
         fewer.append(f"못 싣는 차가 {_not_loaded(base)}대에서 {_not_loaded(best)}대로")
-    d = _load(base) - _load(best)
+    # 문장의 선적 시간은 잰 배(load_time_s)로 쓴다. 대시보드 카드의 단축 시간과 같은 값이라야 숫자가 맞는다.
+    # 고르는 차례는 그대로 두 배(_load)다 (2026-12-24)
+    d = base.summary.load_time_s - best.summary.load_time_s
     sentences = []
     if fewer:
         sentences.append("무대응보다 " + ", ".join(fewer) + " 줄어듭니다.")
