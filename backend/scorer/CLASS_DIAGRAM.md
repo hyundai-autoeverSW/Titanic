@@ -1,6 +1,6 @@
 # 계산 서버 클래스 다이어그램
 
-계산 서버(`backend/scorer/`)의 구조를 세 장으로 나눠 그렸다. develop 6824c88 기준이다.
+계산 서버(`backend/scorer/`)의 구조를 세 장으로 나눠 그렸다. develop 5cc1a7c 기준이다.
 
 1. 모듈 관계: 요청이 어느 모듈을 거쳐 답이 되는가
 2. 요청·응답 모델: 서버와 주고받는 JSON 의 모양 (`app/models.py`)
@@ -128,6 +128,7 @@ classDiagram
         layout: Layout
         closed_slots: list~ClosedRange~
         ships: list~Ship~
+        delayed: list~DelayedCar~
     }
     class Event {
         type: str
@@ -164,6 +165,10 @@ classDiagram
         zone: str
         columns: int, int
         until_s: float
+    }
+    class DelayedCar {
+        seq: int
+        off_s: float  늦춰진 출고 시각
     }
     class Layout {
         slots: int
@@ -257,6 +262,7 @@ classDiagram
     YardState *-- "*" Ship
     YardState *-- "*" ClosedRange
     YardState *-- "0..1" Layout
+    YardState *-- "*" DelayedCar
 
     EvaluateResponse *-- Summary
     EvaluateResponse *-- "*" Move
@@ -275,6 +281,7 @@ classDiagram
 ```
 
 - 요청 모델은 모두 `Loose`(모르는 칸을 버리지 않고 받는 pydantic 모델)를 물려받는다. 서버가 칸을 더 보내도 400 이 나지 않는다. 그림에서는 상속선을 생략했다.
+- `DelayedCar`는 앞서 적용한 출고 지연으로 늦춰졌고 기준 시각에 아직 공장에 있는 차다(#55). `next_seq` 앞이어도 간이 모형, 대응안 생성, `/plan`이 모두 이 차를 센다.
 - 칸 이름과 단위는 [api.md](../../docs/dashboard/api.md)와 같다. 시각은 모두 시뮬레이션 0시부터의 초다.
 - `Summary`에는 그림에 없는 칸(`out_of_order`, `moved`, `exit_wait_avg_s`, `exit_wait_max_s`, `amr_work_s`)도 있다. 추천과 화면에 쓰는 칸만 그렸다.
 
@@ -317,7 +324,3 @@ classDiagram
 - `Yard`는 `data/yard_slots.csv`, `data/yard_access.csv`를 읽어 칸 구조를 만든다. 서버가 뜰 때 한 번 읽고 모든 요청이 같이 쓴다.
 - `_Plan`은 요청 하나를 처리하는 동안만 있다. 기준 시각의 칸 상태를 복사해 두고, 재배치를 하나 정할 때마다 `occ`와 `moves`를 고친다. 요청 본문과 `Yard`는 고치지 않는다.
 - `no_reuse`는 PR #54에서 들어왔다. 이미 받을 칸으로 쓴 칸에 다른 차를 넣지 않게 해서, Unreal 코어가 재배치 줄을 건너뛰지 않게 한다.
-
-## 열려 있는 변경
-
-- PR #55가 합쳐지면 `YardState.delayed: list~DelayedCar~`와 `DelayedCar(seq, off_s)`가 2번 그림에 들어간다.
